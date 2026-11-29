@@ -8,8 +8,10 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
-# Minor bump for an additive change (a new file or field), major for a breaking one.
-SCHEMA_VERSION = "0.9.0"
+from mind_the_data.publish.version import SCHEMA_VERSION
+
+__all__ = ["SCHEMA_NAMES", "SCHEMA_VERSION", "load_schema", "validate"]
+
 SCHEMA_NAMES = (
     "league",
     "line",
