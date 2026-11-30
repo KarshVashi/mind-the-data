@@ -35,7 +35,7 @@ from mind_the_data.publish.mechanics import (
     IndustrialAction,
     month_end,
 )
-from mind_the_data.publish.schemas import SCHEMA_VERSION
+from mind_the_data.publish.version import SCHEMA_VERSION
 
 TYPICAL_BAD_HOURS = 3
 # An hour of day needs this many scored minutes across the history before it

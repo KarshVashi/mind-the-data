@@ -13,7 +13,7 @@ from pathlib import Path
 from mind_the_data.common.clock import utc_now
 from mind_the_data.ops.health import render
 from mind_the_data.ops.published import fetch_section
-from mind_the_data.publish.schemas import SCHEMA_VERSION
+from mind_the_data.publish.version import SCHEMA_VERSION
 
 MISSED = 3
 
