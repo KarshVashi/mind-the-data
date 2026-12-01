@@ -82,6 +82,7 @@
       "additionalProperties": false,
       "required": [
         "segment_min_runs",
+        "segment_min_days_with_runs",
         "segment_max_run_seconds",
         "countdown_min_matched"
       ],
@@ -95,6 +96,10 @@
           "minimum": 1
         },
         "countdown_min_matched": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "segment_min_days_with_runs": {
           "type": "integer",
           "minimum": 1
         }
@@ -137,12 +142,15 @@
                 ]
               },
               "reason": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "minLength": 1,
-                "description": "vehicle_ids_not_followed, no_runs_this_week, too_few_runs or shared_section_misfiled; null when measured."
+                "description": "Why the line has no measured band; null when measured.",
+                "enum": [
+                  null,
+                  "vehicle_ids_not_followed",
+                  "no_runs_this_week",
+                  "too_few_runs",
+                  "partial_week",
+                  "shared_section_misfiled"
+                ]
               },
               "is_partial_id_line": {
                 "type": "boolean"
@@ -198,12 +206,14 @@
                             ]
                           },
                           "reason": {
-                            "type": [
-                              "string",
-                              "null"
-                            ],
-                            "minLength": 1,
-                            "description": "no_runs, too_few_runs or shared_section_misfiled; null when measured."
+                            "description": "Why the band is not measured; null when measured.",
+                            "enum": [
+                              null,
+                              "no_runs",
+                              "too_few_runs",
+                              "partial_week",
+                              "shared_section_misfiled"
+                            ]
                           },
                           "runs": {
                             "type": "integer",
@@ -235,15 +245,77 @@
                                 "minimum": 0
                               }
                             ],
-                            "description": "Runs over vehicle-id passes at the first station: the coverage figure, most useful on partial-id lines. Can exceed 1 at a split visit."
+                            "description": "Runs over vehicle-id passes at the first station in the same week, direction and band: the coverage figure, most useful on partial-id lines."
                           }
-                        }
+                        },
+                        "allOf": [
+                          {
+                            "if": {
+                              "properties": {
+                                "status": {
+                                  "const": "measured"
+                                }
+                              }
+                            },
+                            "then": {
+                              "properties": {
+                                "reason": {
+                                  "const": null
+                                },
+                                "p50_seconds": {
+                                  "type": "integer"
+                                },
+                                "p90_seconds": {
+                                  "type": "integer"
+                                }
+                              }
+                            },
+                            "else": {
+                              "properties": {
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "p50_seconds": {
+                                  "const": null
+                                },
+                                "p90_seconds": {
+                                  "const": null
+                                }
+                              }
+                            }
+                          }
+                        ]
                       }
                     }
                   }
                 }
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "const": "measured"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "reason": {
+                      "const": null
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            ]
           },
           "countdown_drift": {
             "type": "object",
@@ -261,12 +333,14 @@
                 ]
               },
               "reason": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "minLength": 1,
-                "description": "vehicle_ids_not_followed, no_arrivals_scored, partial_week or too_few_matched; null when measured."
+                "description": "Why the line has no measured horizon; null when measured.",
+                "enum": [
+                  null,
+                  "vehicle_ids_not_followed",
+                  "no_arrivals_scored",
+                  "too_few_matched",
+                  "partial_week"
+                ]
               },
               "horizons": {
                 "type": "array",
@@ -298,12 +372,12 @@
                       ]
                     },
                     "reason": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "minLength": 1,
-                      "description": "too_few_matched, or partial_week when the week has arrivals on fewer than 7 days; null when measured."
+                      "description": "too_few_matched, or partial_week when the week has arrivals on fewer than 7 London days; null when measured.",
+                      "enum": [
+                        null,
+                        "too_few_matched",
+                        "partial_week"
+                      ]
                     },
                     "eligible_arrivals": {
                       "type": "integer",
@@ -348,10 +422,75 @@
                       "minimum": 0,
                       "description": "Real seconds per countdown minute; over 60 means the countdown runs slow."
                     }
+                  },
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "status": {
+                            "const": "measured"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "reason": {
+                            "const": null
+                          }
+                        }
+                      },
+                      "else": {
+                        "properties": {
+                          "reason": {
+                            "type": "string"
+                          },
+                          "median_signed_error_seconds": {
+                            "const": null
+                          },
+                          "median_abs_error_seconds": {
+                            "const": null
+                          },
+                          "p90_abs_error_seconds": {
+                            "const": null
+                          },
+                          "within_60s_share": {
+                            "const": null
+                          },
+                          "countdown_minute_seconds": {
+                            "const": null
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "const": "measured"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "reason": {
+                      "const": null
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    }
                   }
                 }
               }
-            }
+            ]
           }
         }
       }

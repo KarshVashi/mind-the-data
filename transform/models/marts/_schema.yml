@@ -121,8 +121,9 @@ models:
       the line has a run, so a segment and band with no run that week is a
       row with 0 runs marked not measured (no_runs). measured_status is
       withheld (shared_section_misfiled, D52) on lines in
-      `measured_view_withheld_lines`, not_measured (no_runs, too_few_runs:
-      under `segment_min_runs`) or measured. p50 and p90 are nearest-rank
+      `measured_view_withheld_lines`, not_measured (partial_week: the
+      line's runs cover fewer than `segment_min_days_with_runs` days of the
+      week; no_runs; too_few_runs: under `segment_min_runs`) or measured. p50 and p90 are nearest-rank
       and only given when measured. Times are arrival to arrival with one
       dwell, at about a minute's resolution at each end.
     config:
@@ -161,6 +162,10 @@ models:
         data_type: varchar
         description: The time_bands seed's band of the departure pass (London time).
         data_tests: [not_null]
+      - name: days_with_runs
+        data_type: bigint
+        description: London days of the week on which the line had any run; under `segment_min_days_with_runs` the week is partial_week.
+        data_tests: [not_null]
       - name: runs
         data_type: bigint
         description: Runs in the week and band; 0 when none.
@@ -188,7 +193,7 @@ models:
                 values: [measured, not_measured, withheld]
       - name: measured_withheld_reason
         data_type: varchar
-        description: Why not measured (shared_section_misfiled, no_runs, too_few_runs); null when measured.
+        description: Why not measured (shared_section_misfiled, partial_week, no_runs, too_few_runs); null when measured.
 
   - name: fct_station_step_free_weekly
     description: >

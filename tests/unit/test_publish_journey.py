@@ -137,6 +137,7 @@ def test_time_bands_and_thresholds_come_from_the_seeds_and_vars() -> None:
     assert doc["time_bands"][-1]["end"] == "24:00"
     assert doc["thresholds"] == {
         "segment_min_runs": 30,
+        "segment_min_days_with_runs": 7,
         "segment_max_run_seconds": 900,
         "countdown_min_matched": 200,
     }
@@ -183,11 +184,30 @@ def test_line_status_rules_by_hand() -> None:
     assert countdown_drift_document(line, [horizon(7, True)])["status"] == "measured"
 
 
-def test_journey_schema_rejects_a_zero_for_an_unmeasured_band() -> None:
+def test_journey_schema_ties_figures_to_status() -> None:
     doc = docs()["journey/2026-W46.json"]
-    _line("victoria", doc)["run_times"]["segments"][0]["bands"][0]["status"] = "good"
+    victoria = _line("victoria", doc)
+    weekend = victoria["run_times"]["segments"][1]["bands"][1]
+    assert weekend["status"] == "not_measured"
+    weekend["p50_seconds"] = 0
     with pytest.raises(ValidationError):
         validate(doc, "journey")
+    weekend["p50_seconds"] = None
+    validate(doc, "journey")
+    weekend["reason"] = None
+    with pytest.raises(ValidationError):
+        validate(doc, "journey")
+    weekend["reason"] = "too_few_runs"
+    five = victoria["countdown_drift"]["horizons"][1]
+    five["median_abs_error_seconds"] = 0
+    with pytest.raises(ValidationError):
+        validate(doc, "journey")
+
+
+def test_partial_id_flag_comes_from_the_var_even_without_rows() -> None:
+    met = LineInfo("metropolitan", "Metropolitan", "tube", "#840B55", False, True, True)
+    doc = run_times_document(met, [], ["metropolitan"])
+    assert doc["is_partial_id_line"] is True and doc["reason"] == "no_runs_this_week"
 
 
 def test_journey_upload_rule() -> None:
@@ -261,8 +281,15 @@ def test_step_free_flag_off_leaves_the_keys_out() -> None:
     validate(oxc, "station")
 
 
-def test_station_schema_rejects_zero_hours_when_not_observed_is_relabelled() -> None:
-    oxc = docs()["stations/940GZZLUOXC.json"]
-    oxc["summary"]["step_free"]["status"] = "working"
+def test_station_schema_rejects_zero_hours_when_not_observed() -> None:
+    bnk = docs()["stations/940GZZLUBNK.json"]
+    week = bnk["step_free_history"][0]
+    assert week["status"] == "not_observed"
+    week["outage_hours_seen"] = 0
     with pytest.raises(ValidationError):
-        validate(oxc, "station")
+        validate(bnk, "station")
+    week["outage_hours_seen"] = None
+    validate(bnk, "station")
+    bnk["summary"]["step_free"]["outage_hours_seen"] = 2.0  # none_seen with hours
+    with pytest.raises(ValidationError):
+        validate(bnk, "station")

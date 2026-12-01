@@ -72,7 +72,7 @@ The site needs none. Set a read-only CORS rule on the bucket anyway, because the
 |---|---|---|
 | `league/latest.json`, `meta/index.json`, `meta/methodology.json`, `lines/*.json` | `public, max-age=300` | Overwritten every Monday |
 | `stations/index.json`, `stations/{naptan_id}.json` | `public, max-age=300` | Rewritten every run, like the line files |
-| `journey/{iso_week}.json` | `public, max-age=300` | The last six weeks are rewritten every run |
+| `journey/{iso_week}.json` | `public, max-age=300` | The export week and the six before it are rewritten every run |
 | `divisions/{yyyy-mm}.json`, `season/{season}.json` | `public, max-age=300` | Rewritten each run while the month or season is open |
 | `league/{iso_week}.json` | `public, max-age=3600` | Rewritten each run under D39, but changes only when the methodology or marts do |
 | `cards/*.png` | `public, max-age=86400` | Rendered once per week |
@@ -283,20 +283,20 @@ With a flag off its keys are absent, not null: treat a missing key as "not publi
 - `step_free_history[]`: the same per week, oldest first, with `iso_week` and `week_start`, up to 12 weeks.
 - `status` is one of:
   - `outage_seen`: a lift, ramp or step-free route was listed as out in at least one observed 5-minute slot. The hours are a lower bound: the outage began before it was first listed and ended after it was last listed.
-  - `none_seen`: nothing listed, with at least half the week observed. Say "no step-free outage reported", never "step-free": no collected data says which stations have step-free access.
+  - `none_seen`: nothing listed, with at least half the week observed (`step_free_min_observed_share`). Say "no step-free outage reported", never "step-free": no collected data says which stations have step-free access.
   - `not_observed`: too little of the week was observed. Every figure is `null`; show "not known", never 0 hours or working lifts.
 - `repeat_offender` is `true` with outages in at least 3 of the last 4 weeks, `null` until four weeks of feed exist and for a station never seen with an outage.
 - Prefer `step_free.outage_hours_seen` to the older `disruption.step_free_hours`, which still uses the keyword match D73 found to count escalator faults and "step-free access remains available" notices (about 6.5% more hours). That field is unchanged until the owner approves moving it.
 
-**`journey/{iso_week}.json`** (new, `contract/journey.schema.json`): what a journey planner needs per line for one week, keyed like a timetable so it can be laid over the site's own route graph (`runtimes.json`) without fetching station files. Written compact for each complete week with data in the last six; `meta/index.json` `journey` gives `path_template`, `latest_week` and `weeks[]` (newest first).
+**`journey/{iso_week}.json`** (new, `contract/journey.schema.json`): what a journey planner needs per line for one week, keyed like a timetable so it can be laid over the site's own route graph (`runtimes.json`) without fetching station files. Written compact for each complete week with data among the export week and the six before it; `meta/index.json` `journey` gives `path_template`, `latest_week` and `weeks[]` (newest first). Older journey files stay readable at their URLs but drop out of `weeks[]`, so the index lists only the recent window.
 
 - `time_bands[]`: `time_band`, `day_class` (`weekday` or `weekend`), `start` and `end` (London time, end exclusive, `24:00` is midnight). The weekday bands match the site's journey bands one for one: `early` = `early`, `am_peak` = `am`, `inter_peak` = `inter`, `pm_peak` = `pm`, `evening` = `late`. `weekend` is all of Saturday and Sunday.
-- `thresholds`: `segment_min_runs` (30), `segment_max_run_seconds` (900), `countdown_min_matched` (200).
+- `thresholds`: `segment_min_runs` (30), `segment_min_days_with_runs` (7), `segment_max_run_seconds` (900), `countdown_min_matched` (200).
 - `open_decisions`: `["D71", "D72"]` until the owner settles them. Show the figures as provisional while it is not empty.
 - `lines[]`: every line, with `line_id`, `line_name`, and:
   - `run_times`: `status` (`measured`, `not_measured`, `withheld`), `reason`, `is_partial_id_line` (the Metropolitan: ids only partly reliable, read `paired_share`) and `segments[]`. Each segment has `direction` (`inbound` or `outbound`, TfL's route direction), `from_naptan_id`, `to_naptan_id` (adjacent in route order) and `bands[]` with `time_band`, `status`, `reason`, `runs`, `p50_seconds`, `p90_seconds` and `paired_share`.
   - `countdown_drift`: `status`, `reason` and `horizons[]` (2, 5 and 10 minutes) with `eligible_arrivals`, `matched_predictions`, `matched_share`, `median_signed_error_seconds` (positive: trains come later than the board says), `median_abs_error_seconds`, `p90_abs_error_seconds`, `within_60s_share` and `countdown_minute_seconds` (real seconds a countdown minute lasts).
-- Reasons: `vehicle_ids_not_followed` (District, DLR, Elizabeth line, Overground, Tram, Waterloo & City: no run times or drift at all), `no_runs_this_week` / `no_arrivals_scored`, `too_few_runs`, `no_runs` (a band with no run), `shared_section_misfiled` (Circle and Hammersmith & City run times, D52), `too_few_matched`, `partial_week`. A segment the site routes over that is not listed was never run by a followed train: treat it as `no_runs`.
+- Reasons: `vehicle_ids_not_followed` (District, DLR, Elizabeth line, Overground, Tram, Waterloo & City: no run times or drift at all), `no_runs_this_week` / `no_arrivals_scored`, `too_few_runs`, `no_runs` (a band with no run), `shared_section_misfiled` (Circle and Hammersmith & City run times, D52), `too_few_matched`, `partial_week` (the line's runs, or its scored arrivals, cover fewer than 7 London days of the week: the first every-station week W47, a feed outage, or a day the line did not run; never shown as the week's figure). A segment the site routes over that is not listed was never run by a followed train: treat it as `no_runs`.
 - `p50_seconds`, `p90_seconds` and the drift errors are `null` whenever the status is not `measured`. Never fall back to 0; fall back to the timetable and say the leg is not measured.
 
 How the journey panel can use it, replacing assumptions only where a figure is measured:

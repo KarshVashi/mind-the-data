@@ -123,6 +123,9 @@ vars:
   # dropped by the adjacency and direction rules), and a segment needs this many runs in a week to be reported.
   segment_max_run_seconds: 900
   segment_min_runs: 30
+  # rpt_segment_run_times_banded: a line-week whose runs cover fewer London
+  # days than this is not measured (partial_week), never a part-week figure.
+  segment_min_days_with_runs: 7
   # Lines whose vehicle ids are only partly reliable: reported, flagged.
   segment_partial_id_lines: ["metropolitan"]
   # Step-free outages (D73): a week with less than this share of its

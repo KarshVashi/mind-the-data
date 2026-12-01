@@ -34,8 +34,9 @@ NO_RUNS_THIS_WEEK = "no_runs_this_week"
 NO_ARRIVALS_SCORED = "no_arrivals_scored"
 TOO_FEW_RUNS = "too_few_runs"
 TOO_FEW_MATCHED = "too_few_matched"
-# Arrivals on fewer than 7 London days: the collector started mid-week, or the
-# measured tables were not rebuilt to the week's end.
+# Data on fewer than 7 London days of the week: the feed started or stopped
+# part way, the tables were not rebuilt to the week's end, or the line did not
+# run on a day. A part-week figure is never published as the week's.
 PARTIAL_WEEK = "partial_week"
 DAYS_IN_WEEK = 7
 
@@ -81,7 +82,9 @@ def _band(row: SegmentBandRow) -> dict[str, Any]:
     }
 
 
-def run_times_document(line: LineInfo, rows: Sequence[SegmentBandRow]) -> dict[str, Any]:
+def run_times_document(
+    line: LineInfo, rows: Sequence[SegmentBandRow], partial_id_lines: Sequence[str] = ()
+) -> dict[str, Any]:
     """A line's segments for the week, with the line's own status first."""
     if not line.links_by_vehicle_id:
         status, reason = "not_measured", NOT_FOLLOWED
@@ -91,6 +94,8 @@ def run_times_document(line: LineInfo, rows: Sequence[SegmentBandRow]) -> dict[s
         status, reason = "measured", None
     elif all(r.measured_status == "withheld" for r in rows):
         status, reason = "withheld", rows[0].measured_withheld_reason
+    elif any(r.measured_withheld_reason == PARTIAL_WEEK for r in rows):
+        status, reason = "not_measured", PARTIAL_WEEK
     else:
         status, reason = "not_measured", TOO_FEW_RUNS
     segments: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -99,7 +104,8 @@ def run_times_document(line: LineInfo, rows: Sequence[SegmentBandRow]) -> dict[s
     return {
         "status": status,
         "reason": reason,
-        "is_partial_id_line": any(r.is_partial_id_line for r in rows),
+        "is_partial_id_line": line.line_id in partial_id_lines
+        or any(r.is_partial_id_line for r in rows),
         "segments": [
             {
                 "direction": direction,
@@ -198,6 +204,7 @@ def journey_document(
         ],
         "thresholds": {
             "segment_min_runs": int(variables["segment_min_runs"]),
+            "segment_min_days_with_runs": int(variables["segment_min_days_with_runs"]),
             "segment_max_run_seconds": int(variables["segment_max_run_seconds"]),
             "countdown_min_matched": int(variables["prediction_accuracy_min_matched"]),
         },
@@ -205,7 +212,11 @@ def journey_document(
             {
                 "line_id": line.line_id,
                 "line_name": line.line_name,
-                "run_times": run_times_document(line, by_line_segments[line.line_id]),
+                "run_times": run_times_document(
+                    line,
+                    by_line_segments[line.line_id],
+                    list(variables["segment_partial_id_lines"]),
+                ),
                 "countdown_drift": countdown_drift_document(line, by_line_drift[line.line_id]),
             }
             for line in sorted(lines, key=lambda line: line.line_id)

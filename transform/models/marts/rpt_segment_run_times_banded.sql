@@ -16,6 +16,10 @@
 --     `measured_view_withheld_lines` (D52). Its boards misfile trains
 --     between the Circle and the Hammersmith & City, so a vehicle can be
 --     followed onto the other line's stations.
+--   not_measured / partial_week: the line's runs cover fewer than
+--     `segment_min_days_with_runs` London days of the week (the feed started
+--     or stopped part way, or the line did not run on a day), so a figure
+--     would describe part of a week.
 --   not_measured / no_runs: no run in the week and band.
 --   not_measured / too_few_runs: under `segment_min_runs` runs.
 --   measured: otherwise.
@@ -70,10 +74,18 @@ segments_seen as (
 ),
 
 line_weeks as (
-    select distinct
+    select
         line_id,
-        week_start
-    from banded_runs
+        week_start,
+        count(distinct day_of_week(from_london_ts)) as days_with_runs
+    from (
+        select
+            line_id,
+            from_london_ts,
+            cast(date_trunc('week', from_london_ts) as date) as week_start
+        from runs
+    ) as dated_runs
+    group by line_id, week_start
 ),
 
 all_bands as (
@@ -84,6 +96,7 @@ all_bands as (
 spine as (
     select
         line_weeks.week_start,
+        line_weeks.days_with_runs,
         segments_seen.line_id,
         segments_seen.direction,
         segments_seen.from_naptan_id,
@@ -118,42 +131,44 @@ from_stations as (
     from segments_seen
 ),
 
-passes as (
+first_station_passes as (
     select
-        passes.line_id,
-        passes.direction,
-        passes.naptan_id,
-        {{ london_local('passes.pass_time') }} as london_ts
-    from {{ ref('int_station_vehicle_passes') }} as passes
+        vehicle_passes.line_id,
+        vehicle_passes.direction,
+        vehicle_passes.naptan_id,
+        {{ london_local('vehicle_passes.pass_time') }} as london_ts
+    from {{ ref('int_station_vehicle_passes') }} as vehicle_passes
     inner join from_stations
         on
-            passes.line_id = from_stations.line_id
-            and passes.direction = from_stations.direction
-            and passes.naptan_id = from_stations.from_naptan_id
+            vehicle_passes.line_id = from_stations.line_id
+            and vehicle_passes.direction = from_stations.direction
+            and vehicle_passes.naptan_id = from_stations.from_naptan_id
 ),
 
 band_passes as (
     select
-        passes.line_id,
-        passes.direction,
-        passes.naptan_id,
+        station_passes.line_id,
+        station_passes.direction,
+        station_passes.naptan_id,
         bands.time_band,
-        cast(date_trunc('week', passes.london_ts) as date) as week_start,
-        count(*) as passes
-    from passes
+        cast(date_trunc('week', station_passes.london_ts) as date) as week_start,
+        count(*) as pass_count
+    from first_station_passes as station_passes
     inner join {{ ref('day_types') }} as day_info
-        on day_of_week(passes.london_ts) = day_info.iso_day_of_week
+        on day_of_week(station_passes.london_ts) = day_info.iso_day_of_week
     inner join {{ ref('time_bands') }} as bands
         on
             day_info.day_class = bands.day_class
-            and hour(passes.london_ts) * 60 + minute(passes.london_ts) >= bands.band_start_minute
-            and hour(passes.london_ts) * 60 + minute(passes.london_ts) < bands.band_end_minute
+            and hour(station_passes.london_ts) * 60 + minute(station_passes.london_ts)
+            >= bands.band_start_minute
+            and hour(station_passes.london_ts) * 60 + minute(station_passes.london_ts)
+            < bands.band_end_minute
     group by
-        passes.line_id,
-        passes.direction,
-        passes.naptan_id,
+        station_passes.line_id,
+        station_passes.direction,
+        station_passes.naptan_id,
         bands.time_band,
-        cast(date_trunc('week', passes.london_ts) as date)
+        cast(date_trunc('week', station_passes.london_ts) as date)
 ),
 
 joined as (
@@ -164,9 +179,10 @@ joined as (
         spine.from_naptan_id,
         spine.to_naptan_id,
         spine.time_band,
+        spine.days_with_runs,
         coalesce(band_stats.runs, 0) as runs,
         band_stats.sorted_seconds,
-        band_passes.passes,
+        band_passes.pass_count,
         contains(
             array[
                 {%- for withheld_line in var('measured_view_withheld_lines') %}
@@ -198,11 +214,13 @@ judged as (
         *,
         case
             when is_withheld_line then 'withheld'
+            when days_with_runs < {{ var('segment_min_days_with_runs') }} then 'not_measured'
             when runs >= {{ var('segment_min_runs') }} then 'measured'
             else 'not_measured'
         end as measured_status,
         case
             when is_withheld_line then 'shared_section_misfiled'
+            when days_with_runs < {{ var('segment_min_days_with_runs') }} then 'partial_week'
             when runs = 0 then 'no_runs'
             when runs < {{ var('segment_min_runs') }} then 'too_few_runs'
         end as measured_withheld_reason
@@ -223,6 +241,7 @@ select
     from_naptan_id,
     to_naptan_id,
     time_band,
+    days_with_runs,
     cast(runs as bigint) as runs,
     if(
         measured_status = 'measured',
@@ -232,7 +251,7 @@ select
         measured_status = 'measured',
         element_at(sorted_seconds, cast(ceil(0.9e0 * runs) as integer))
     ) as p90_seconds,
-    if(passes > 0, 1e0 * runs / passes) as paired_share,
+    if(pass_count > 0, 1e0 * runs / pass_count) as paired_share,
     contains(
         array[
             {%- for partial_line in var('segment_partial_id_lines') %}
