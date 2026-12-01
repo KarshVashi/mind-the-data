@@ -110,7 +110,10 @@ seeding as (
             'seeded' as joined_by
         from seeding
         where first_division_month = date '{{ month }}'
-        {%- if not loop.first %}
+        -- From the second month the loop adds a union branch inside a Jinja block,
+        -- which sqlfluff indents as part of the where clause.
+        -- noqa: disable=LT02
+        {% if not loop.first %}
         union all
         select
             line_id,
@@ -118,7 +121,8 @@ seeding as (
                 as division,
             if(movement = 'stays', 'stayed', movement) as joined_by
         from standings_{{ i - 1 }}
-    {%- endif %}
+        {% endif %}
+        -- noqa: enable=LT02
     ),
 
     scored_{{ i }} as (
