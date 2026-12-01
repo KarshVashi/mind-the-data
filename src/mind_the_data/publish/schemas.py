@@ -22,6 +22,7 @@ SCHEMA_NAMES = (
     "open_data_manifest",
     "station",
     "station_index",
+    "journey",
 )
 
 

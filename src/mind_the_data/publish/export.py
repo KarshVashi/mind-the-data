@@ -16,6 +16,10 @@ before it, league/latest.json, lines/{line_id}.json, meta/methodology.json,
 meta/index.json and cards/{iso_week}.png plus the 1080x1350 variant. With
 STATIONS_PUBLISH_ENABLED=true it also writes stations/index.json and
 stations/{naptan_id}.json, and meta/index.json lists them; otherwise neither.
+With STEP_FREE_PUBLISH_ENABLED=true the station files also carry step-free
+outage hours (D73). With JOURNEY_PUBLISH_ENABLED=true it writes
+journey/{iso_week}.json (segment run times by time band, D72, and countdown
+drift, D71) for every complete week with data, and meta/index.json lists them.
 Each league file carries the week's highlights (Wooden Spoon, Line of the
 Week, worst incident), Monday Morning Index, Engineering Works and Recovery
 Time tables, the industrial action in the week and the strikes-excluded
@@ -48,6 +52,7 @@ from mind_the_data.publish.documents import (
     season_document,
 )
 from mind_the_data.publish.insight import pick_insight
+from mind_the_data.publish.journey import journey_document, journey_path, journey_weeks
 from mind_the_data.publish.league import (
     PROVISIONAL_COMPLETENESS,
     League,
@@ -78,6 +83,11 @@ PUBLISH_WORKGROUP = "mind-the-data-prod"
 # The station files are written only when this is "true", so a missing or broken
 # station mart can never stop the Monday league publish.
 STATIONS_ENABLED_VAR = "STATIONS_PUBLISH_ENABLED"
+# Figures whose metric decisions are still open (D71, D72, D73) go out only
+# when their own flag is "true"; a dry run in publish-weekly.yml always
+# includes them so they can be inspected first.
+STEP_FREE_ENABLED_VAR = "STEP_FREE_PUBLISH_ENABLED"
+JOURNEY_ENABLED_VAR = "JOURNEY_PUBLISH_ENABLED"
 
 
 class IncompleteWeek(RuntimeError):
@@ -141,6 +151,8 @@ def build_outputs(
     transform_dir: Path = REPO_ROOT / "transform",
     allow_incomplete: bool = False,
     stations_enabled: bool = True,
+    step_free_enabled: bool = True,
+    journey_enabled: bool = True,
 ) -> tuple[League, list[Output]]:
     """Every JSON document for the week, validated against its schema.
 
@@ -280,6 +292,9 @@ def build_outputs(
             window,
             marts.station_disruption_weekly(window.start) if stations else [],
             marts.station_measured_weekly(window.start) if stations else [],
+            (marts.station_step_free_weekly(window.start) if stations else [])
+            if step_free_enabled
+            else None,
         )
         outputs.append(
             Output(
@@ -299,6 +314,24 @@ def build_outputs(
                 )
             )
         station_ids = [st.naptan_id for st in stations]
+    journey_week_starts: list[date] | None = None
+    if journey_enabled:
+        segments = marts.segment_run_times(window.start)
+        drift = marts.countdown_drift(window.start)
+        # The complete weeks, plus the requested week, which is only here
+        # unfinished when --allow-incomplete asked for it.
+        journey_week_starts = journey_weeks(
+            [*(week.window.start for week in archive), window.start], segments, drift
+        )
+        for start in journey_week_starts:
+            outputs.append(
+                Output(
+                    journey_path(start),
+                    journey_document(start, lines, segments, drift, stamp, transform_dir),
+                    "journey",
+                    compact=True,
+                )
+            )
     outputs.append(
         Output(
             "meta/methodology.json",
@@ -324,6 +357,7 @@ def build_outputs(
                 division_months=states,
                 seasons=seasons,
                 station_ids=station_ids,
+                journey_weeks=journey_week_starts,
             ),
             "index",
         )
@@ -418,6 +452,8 @@ def main(argv: list[str] | None = None) -> int:
             weekly=weekly,
             allow_incomplete=args.allow_incomplete,
             stations_enabled=os.environ.get(STATIONS_ENABLED_VAR) == "true",
+            step_free_enabled=os.environ.get(STEP_FREE_ENABLED_VAR) == "true",
+            journey_enabled=os.environ.get(JOURNEY_ENABLED_VAR) == "true",
         )
     except IncompleteWeek as exc:
         raise SystemExit(str(exc)) from exc

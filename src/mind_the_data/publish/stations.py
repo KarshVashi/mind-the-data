@@ -8,6 +8,11 @@ Missing data is never good service: a station with no measured rows for the
 week is `not_measured` with the reason `no_line_arrivals_data`, and a station
 with no disruption row has `disruption: null` (the feed did not observe it),
 never zero hours.
+
+With STEP_FREE_PUBLISH_ENABLED the summary also carries `step_free` and each
+detail file a `step_free_history` (D73, fct_station_step_free_weekly). A week
+too poorly observed to say is `not_observed` with null hours, never 0; with
+the flag off both keys are absent.
 """
 
 from collections import defaultdict
@@ -21,6 +26,7 @@ from mind_the_data.publish.marts import (
     StationDisruptionRow,
     StationInfo,
     StationMeasuredRow,
+    StationStepFreeRow,
 )
 
 NO_DATA_REASON = "no_line_arrivals_data"
@@ -79,6 +85,22 @@ def _measured_week(row: StationMeasuredRow) -> dict[str, Any]:
     }
 
 
+def _step_free(row: StationStepFreeRow) -> dict[str, Any]:
+    return {
+        "iso_week": iso_week_of(row.week_start),
+        "week_start": row.week_start.isoformat(),
+        "status": row.step_free_status,
+        "outage_hours_seen": _round(row.outage_hours_seen, 2),
+        "planned_hours_seen": _round(row.planned_hours_seen, 2),
+        "unplanned_hours_seen": _round(row.unplanned_hours_seen, 2),
+        "missing_hours_inside": _round(row.missing_hours_inside, 2),
+        "episodes": row.episodes,
+        "episodes_started": row.episodes_started,
+        "repeat_offender": row.repeat_offender,
+        "observed_share": _round(row.observed_share, 4),
+    }
+
+
 def rollup(rows: Sequence[StationMeasuredRow]) -> dict[str, Any]:
     """One status for a station-week from its line and direction rows."""
     measured = [r for r in rows if r.measured_status == "measured"]
@@ -131,8 +153,15 @@ class StationRows:
         window: Window,
         disruption: Sequence[StationDisruptionRow],
         measured: Sequence[StationMeasuredRow],
+        step_free: Sequence[StationStepFreeRow] | None = None,
     ) -> None:
         self.window = window
+        # None: step-free publishing is off, and the keys are left out.
+        self.step_free_enabled = step_free is not None
+        self.step_free: dict[str, list[StationStepFreeRow]] = defaultdict(list)
+        for f in sorted(step_free or (), key=lambda r: r.week_start):
+            if f.week_start <= window.start:
+                self.step_free[f.naptan_id].append(f)
         self.disruption: dict[str, list[StationDisruptionRow]] = defaultdict(list)
         self.measured: dict[str, list[StationMeasuredRow]] = defaultdict(list)
         for d in sorted(disruption, key=lambda r: r.week_start):
@@ -146,7 +175,22 @@ class StationRows:
         current = next(
             (d for d in self.disruption[naptan_id] if d.week_start == self.window.start), None
         )
-        return _summary(self.window, self.measured[naptan_id], current)
+        summary = _summary(self.window, self.measured[naptan_id], current)
+        if self.step_free_enabled:
+            week = next(
+                (f for f in self.step_free[naptan_id] if f.week_start == self.window.start), None
+            )
+            summary["step_free"] = (
+                None
+                if week is None
+                else {
+                    k: v for k, v in _step_free(week).items() if k not in ("iso_week", "week_start")
+                }
+            )
+        return summary
+
+    def step_free_history(self, naptan_id: str) -> list[dict[str, Any]]:
+        return [_step_free(f) for f in self.step_free[naptan_id]]
 
 
 def station_index_document(
@@ -182,7 +226,7 @@ def station_document(
     current = next(
         (d for d in grouped.disruption[station.naptan_id] if d.week_start == window.start), None
     )
-    return {
+    document = {
         **envelope(stamp, window, None if current is None else current.observed_share),
         "station": _station(station),
         "summary": summary,
@@ -192,3 +236,6 @@ def station_document(
         ],
         "disruption_history": [_disruption(d) for d in grouped.disruption[station.naptan_id]],
     }
+    if grouped.step_free_enabled:
+        document["step_free_history"] = grouped.step_free_history(station.naptan_id)
+    return document

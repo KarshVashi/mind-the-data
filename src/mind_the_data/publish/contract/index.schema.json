@@ -213,6 +213,52 @@
           "uniqueItems": true
         }
       }
+    },
+    "journey": {
+      "description": "The journey files (run times and countdown drift). Absent when journey publishing is switched off.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path_template",
+        "latest_week",
+        "weeks"
+      ],
+      "properties": {
+        "path_template": {
+          "const": "journey/{iso_week}.json"
+        },
+        "latest_week": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "league.schema.json#/$defs/iso_week"
+            }
+          ]
+        },
+        "weeks": {
+          "type": "array",
+          "description": "Newest first.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "iso_week",
+              "path"
+            ],
+            "properties": {
+              "iso_week": {
+                "$ref": "league.schema.json#/$defs/iso_week"
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^journey/\\d{4}-W\\d{2}\\.json$"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

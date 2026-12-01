@@ -1,0 +1,360 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Journey figures",
+  "description": "journey/{iso_week}.json: measured segment run times per line, direction, adjacent station pair and time band (D72), and countdown drift per line and horizon (D71). Both decisions are open (open_decisions). Every line is listed; anything not measured says so with a reason and null figures, never zero, never good service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "data_window",
+    "completeness",
+    "git_sha",
+    "iso_week",
+    "open_decisions",
+    "time_bands",
+    "thresholds",
+    "lines"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "league.schema.json#/$defs/schema_version"
+    },
+    "generated_at": {
+      "$ref": "league.schema.json#/$defs/utc_timestamp"
+    },
+    "data_window": {
+      "$ref": "league.schema.json#/$defs/data_window"
+    },
+    "completeness": {
+      "$ref": "league.schema.json#/$defs/nullable_share"
+    },
+    "git_sha": {
+      "$ref": "league.schema.json#/$defs/git_sha"
+    },
+    "iso_week": {
+      "$ref": "league.schema.json#/$defs/iso_week"
+    },
+    "open_decisions": {
+      "type": "array",
+      "items": {
+        "$ref": "league.schema.json#/$defs/decision_id"
+      },
+      "uniqueItems": true
+    },
+    "time_bands": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "time_band",
+          "day_class",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "time_band": {
+            "type": "string",
+            "minLength": 1
+          },
+          "day_class": {
+            "enum": [
+              "weekday",
+              "weekend"
+            ]
+          },
+          "start": {
+            "type": "string",
+            "pattern": "^\\d{2}:\\d{2}$"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^\\d{2}:\\d{2}$",
+            "description": "Exclusive; 24:00 is midnight."
+          }
+        }
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "segment_min_runs",
+        "segment_max_run_seconds",
+        "countdown_min_matched"
+      ],
+      "properties": {
+        "segment_min_runs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "segment_max_run_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "countdown_min_matched": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "line_id",
+          "line_name",
+          "run_times",
+          "countdown_drift"
+        ],
+        "properties": {
+          "line_id": {
+            "$ref": "league.schema.json#/$defs/line_id"
+          },
+          "line_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "run_times": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "reason",
+              "is_partial_id_line",
+              "segments"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "measured",
+                  "not_measured",
+                  "withheld"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "description": "vehicle_ids_not_followed, no_runs_this_week, too_few_runs or shared_section_misfiled; null when measured."
+              },
+              "is_partial_id_line": {
+                "type": "boolean"
+              },
+              "segments": {
+                "type": "array",
+                "description": "Every segment ever run on the line, by direction and adjacent station pair. A pair not listed is not measured.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "direction",
+                    "from_naptan_id",
+                    "to_naptan_id",
+                    "bands"
+                  ],
+                  "properties": {
+                    "direction": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "from_naptan_id": {
+                      "$ref": "station.schema.json#/$defs/naptan_id"
+                    },
+                    "to_naptan_id": {
+                      "$ref": "station.schema.json#/$defs/naptan_id"
+                    },
+                    "bands": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "time_band",
+                          "status",
+                          "reason",
+                          "runs",
+                          "p50_seconds",
+                          "p90_seconds",
+                          "paired_share"
+                        ],
+                        "properties": {
+                          "time_band": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "status": {
+                            "enum": [
+                              "measured",
+                              "not_measured",
+                              "withheld"
+                            ]
+                          },
+                          "reason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "minLength": 1,
+                            "description": "no_runs, too_few_runs or shared_section_misfiled; null when measured."
+                          },
+                          "runs": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "p50_seconds": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "description": "Median run, arrival to arrival with one dwell; null unless measured, never 0."
+                          },
+                          "p90_seconds": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "description": "90th percentile run; null unless measured."
+                          },
+                          "paired_share": {
+                            "oneOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "number",
+                                "minimum": 0
+                              }
+                            ],
+                            "description": "Runs over vehicle-id passes at the first station: the coverage figure, most useful on partial-id lines. Can exceed 1 at a split visit."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "countdown_drift": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "reason",
+              "horizons"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "measured",
+                  "not_measured"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "description": "vehicle_ids_not_followed, no_arrivals_scored, partial_week or too_few_matched; null when measured."
+              },
+              "horizons": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "horizon_minutes",
+                    "status",
+                    "reason",
+                    "eligible_arrivals",
+                    "matched_predictions",
+                    "matched_share",
+                    "median_signed_error_seconds",
+                    "median_abs_error_seconds",
+                    "p90_abs_error_seconds",
+                    "within_60s_share",
+                    "countdown_minute_seconds"
+                  ],
+                  "properties": {
+                    "horizon_minutes": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "status": {
+                      "enum": [
+                        "measured",
+                        "not_measured"
+                      ]
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "minLength": 1,
+                      "description": "too_few_matched, or partial_week when the week has arrivals on fewer than 7 days; null when measured."
+                    },
+                    "eligible_arrivals": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "matched_predictions": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "matched_share": {
+                      "$ref": "league.schema.json#/$defs/share"
+                    },
+                    "median_signed_error_seconds": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "Actual seconds to arrival minus the countdown; positive means later than the board said."
+                    },
+                    "median_abs_error_seconds": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "p90_abs_error_seconds": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "within_60s_share": {
+                      "$ref": "league.schema.json#/$defs/nullable_share"
+                    },
+                    "countdown_minute_seconds": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "description": "Real seconds per countdown minute; over 60 means the countdown runs slow."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
