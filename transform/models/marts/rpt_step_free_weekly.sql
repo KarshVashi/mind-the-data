@@ -105,7 +105,9 @@ windowed as (
         count_if(seen_slots > 0) over (
             partition by naptan_id order by week_start rows between 3 preceding and current row
         ) as outage_weeks_last4,
-        count_if(seen_slots = 0 and observed_share < 0.5) over (
+        count_if(
+            seen_slots = 0 and observed_share < {{ var('step_free_min_observed_share') }}
+        ) over (
             partition by naptan_id order by week_start rows between 3 preceding and current row
         ) as unobserved_weeks_last4
     from station_weeks

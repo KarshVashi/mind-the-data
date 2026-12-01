@@ -1,12 +1,14 @@
 {{
     config(
-        tags=['exploratory'],
+        tags=['station'],
         materialized='table',
     )
 }}
 
 -- Countdown accuracy per line, London week and horizon (D71, pending): how
--- far TfL's countdown drifts before the train arrives. Not published.
+-- far TfL's countdown drifts before the train arrives. Published in the
+-- journey file (journey/{iso_week}.json) only when JOURNEY_PUBLISH_ENABLED
+-- is true; rows with is_shown false are published as not measured.
 --
 -- Percentiles are nearest-rank (the smallest value with at least that
 -- share of values at or below it), so they are exact, deterministic and

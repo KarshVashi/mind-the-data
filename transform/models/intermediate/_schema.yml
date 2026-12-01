@@ -1103,7 +1103,7 @@ models:
 
   - name: int_segment_run_times
     description: >
-      Station-to-station run times (D72, exploratory): consecutive passes of
+      Station-to-station run times (D72, pending): consecutive passes of
       one vehicle on one line and direction at stations next to each other
       in the line's route sequence, from int_station_vehicle_passes, for the
       lines that link by vehicle id. Pairs that are not adjacent, change
