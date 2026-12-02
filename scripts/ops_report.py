@@ -7,7 +7,9 @@
     uv run python scripts/ops_report.py daytime
 
 Writes Markdown to --out (default stdout). Exits 0 when every target is met,
-3 when something missed it (distinct from a crash, which exits 1).
+3 when something missed it (distinct from a crash, which exits 1). The daytime
+check exits 4 without reading anything when it runs outside 07:00 to 22:00
+London time (a late scheduled run), unless --ignore-window is given.
 """
 
 import argparse
@@ -22,6 +24,7 @@ from mind_the_data.common.clock import utc_now
 from mind_the_data.common.config import load_config
 from mind_the_data.ops.arrivals_check import (
     expected_lines,
+    in_service_window,
     recent_polls,
     strict_check,
     strict_section,
@@ -43,6 +46,7 @@ from mind_the_data.ops.health import (
 from mind_the_data.publish.mechanics import load_industrial_action
 
 MISSED = 3
+OUTSIDE_WINDOW = 4
 TRANSFORM_DIR = Path(__file__).resolve().parents[1] / "transform"
 
 
@@ -99,6 +103,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--day", help="daily: UTC day, YYYY-MM-DD (default: yesterday)")
     parser.add_argument("--completeness", type=Path, default=Path("completeness.json"))
     parser.add_argument("--out", type=Path, help="write the Markdown here")
+    parser.add_argument(
+        "--ignore-window",
+        action="store_true",
+        help="daytime: run even outside 07:00 to 22:00 London time (manual runs)",
+    )
     parser.add_argument("--footer", default="", help="appended to the report, e.g. a run link")
     args = parser.parse_args(argv)
 
@@ -108,6 +117,12 @@ def main(argv: list[str] | None = None) -> int:
         sections = daily(day, args.completeness, now)
         title = f"Collector health for {day:%Y-%m-%d} (UTC)"
     else:
+        if not args.ignore_window and not in_service_window(now):
+            print(
+                f"Daytime check skipped: {now:%Y-%m-%d %H:%M} UTC is outside "
+                "07:00 to 22:00 London time, when quiet boards are normal."
+            )
+            return OUTSIDE_WINDOW
         sections = daytime(now)
         title = f"Daytime arrivals check at {now:%Y-%m-%d %H:%M} UTC"
 

@@ -9,6 +9,7 @@ from mind_the_data.common.config import Station, StationRole
 from mind_the_data.common.raw import Envelope, Feed, RequestInfo, encode_ndjson_gz, object_key
 from mind_the_data.ops.arrivals_check import (
     expected_lines,
+    in_service_window,
     lines_seen,
     naptan_of,
     recent_polls,
@@ -127,3 +128,18 @@ def test_recent_polls_spans_an_hour_boundary() -> None:
             Body=encode_ndjson_gz([env]),
         )
     assert len(recent_polls(s3, BUCKET, now)) == 2
+
+
+def test_service_window_follows_london_time() -> None:
+    # Winter: London is UTC.
+    assert in_service_window(datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
+    assert not in_service_window(datetime(2026, 12, 1, 1, 32, tzinfo=UTC))  # the issue 67 run
+    assert not in_service_window(datetime(2026, 12, 1, 6, 59, tzinfo=UTC))
+    assert in_service_window(datetime(2026, 12, 1, 7, 0, tzinfo=UTC))
+    assert in_service_window(datetime(2026, 12, 1, 21, 59, tzinfo=UTC))
+    assert not in_service_window(datetime(2026, 12, 1, 22, 0, tzinfo=UTC))
+    # Summer: London is an hour ahead, so 21:30 UTC is 22:30 local, outside.
+    assert in_service_window(datetime(2026, 7, 1, 11, 0, tzinfo=UTC))
+    assert not in_service_window(datetime(2026, 7, 1, 21, 30, tzinfo=UTC))
+    assert not in_service_window(datetime(2026, 7, 1, 5, 59, tzinfo=UTC))  # 06:59 BST
+    assert in_service_window(datetime(2026, 7, 1, 6, 0, tzinfo=UTC))  # 07:00 BST

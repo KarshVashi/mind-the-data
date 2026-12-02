@@ -8,8 +8,9 @@ CI entirely and tests the data the league table is built from.
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from mind_the_data.common.config import Station
 from mind_the_data.common.raw import Envelope, Feed, decode_ndjson_gz
@@ -22,6 +23,22 @@ if TYPE_CHECKING:
 # Predictions on a daytime board reach about half an hour ahead, so a quarter
 # of an hour of polls covers every line, even the least frequent.
 DEFAULT_WINDOW = timedelta(minutes=15)
+
+# GitHub's scheduler can start a run hours late (01:32 UTC instead of 12:00 on
+# 1 December 2026), when many lines have no trains and every quiet board looks
+# like a fault. The check therefore judges the clock it actually runs at, not
+# the cron time. 07:00 to 22:00 London leaves two hours either side of the
+# first and last trains on the least frequent lines, so an empty board in this
+# window is a real signal; the window is local so it follows the clocks change.
+LONDON = ZoneInfo("Europe/London")
+SERVICE_START = time(7, 0)
+SERVICE_END = time(22, 0)
+
+
+def in_service_window(now: datetime) -> bool:
+    """True when ``now`` (timezone-aware) is inside the daytime window, London time."""
+    local = now.astimezone(LONDON).time()
+    return SERVICE_START <= local < SERVICE_END
 
 
 def expected_lines(stations: Iterable[Station]) -> dict[str, set[str]]:
