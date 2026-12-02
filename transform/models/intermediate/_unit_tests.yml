@@ -649,6 +649,130 @@ unit_tests:
         - {line_id: victoria, naptan_id: C, direction: outbound, day_type: mon_thu, iso_day_of_week: null, service_hour: 8, scheduled_departures: 2, headway_count: 1, sum_headway_seconds: 240, sum_headway_squared_seconds: 57600, mean_headway_seconds: 240, max_headway_seconds: 240, scheduled_average_wait_seconds: 120, is_fallback: false, source_detail: Monday - Friday}
         - {line_id: victoria, naptan_id: C, direction: outbound, day_type: fri, iso_day_of_week: null, service_hour: 8, scheduled_departures: 2, headway_count: 1, sum_headway_seconds: 240, sum_headway_squared_seconds: 57600, mean_headway_seconds: 240, max_headway_seconds: 240, scheduled_average_wait_seconds: 120, is_fallback: false, source_detail: Monday - Friday}
 
+  - name: int_scheduled_headways_partial_version_carries_weekdays_forward
+    description: >
+      Circle at stop D, outbound, the 30 November 2026 shape (D79). Three
+      fetches: 16 November (the first version, valid_from null) and 23
+      November list "Monday - Thursday"; 30 November lists only "Mondays"
+      and "Friday", so its mon_thu day type has nothing for Tuesday to
+      Thursday. Those three weekdays take the most recent earlier version
+      that covers them, 23 November (08:00 and 08:10), not 16 November
+      (08:00 and 08:20): one row each with iso_day_of_week 2, 3, 4,
+      valid_from 30 November, valid_to null, source_detail "Monday -
+      Thursday", is_carried_forward true and carried_from_valid_from 23
+      November. 10 min = 600 s, 100 x 3600 = 360,000 s², wait 360,000 /
+      1200 = 300 s, 2 departures. Monday is the 30 November version's own
+      "Mondays" (08:00 and 08:04): 240 s, 57,600 s², wait 120 s, not
+      carried. "Friday" (08:00 and 08:05: 300 s, 90,000 s², wait 150 s) is
+      the only fri schedule and is not carried anywhere: the earlier
+      versions have no fri day type, and nothing is invented for one. The
+      earlier versions keep their own rows: 16 November 1200 s,
+      1,440,000 s², wait 600 s, valid to 23 November; 23 November valid to
+      30 November.
+    model: int_scheduled_headways
+    overrides:
+      vars:
+        raw_start_date: "2026-11-01"
+    given:
+      - input: ref('stg_timetable')
+        rows:
+          - {poll_id: a, line_id: circle, departure_stop_id: D, direction: outbound, dt: "2026-11-16", polled_at: "2026-11-16 03:00:00", schedule_name: Monday - Thursday, departure_minute_of_service_day: 480}
+          - {poll_id: a, line_id: circle, departure_stop_id: D, direction: outbound, dt: "2026-11-16", polled_at: "2026-11-16 03:00:00", schedule_name: Monday - Thursday, departure_minute_of_service_day: 500}
+          - {poll_id: b, line_id: circle, departure_stop_id: D, direction: outbound, dt: "2026-11-23", polled_at: "2026-11-23 03:00:00", schedule_name: Monday - Thursday, departure_minute_of_service_day: 480}
+          - {poll_id: b, line_id: circle, departure_stop_id: D, direction: outbound, dt: "2026-11-23", polled_at: "2026-11-23 03:00:00", schedule_name: Monday - Thursday, departure_minute_of_service_day: 490}
+          - {poll_id: c, line_id: circle, departure_stop_id: D, direction: outbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Mondays, departure_minute_of_service_day: 480}
+          - {poll_id: c, line_id: circle, departure_stop_id: D, direction: outbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Mondays, departure_minute_of_service_day: 484}
+          - {poll_id: c, line_id: circle, departure_stop_id: D, direction: outbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Friday, departure_minute_of_service_day: 480}
+          - {poll_id: c, line_id: circle, departure_stop_id: D, direction: outbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Friday, departure_minute_of_service_day: 485}
+      - input: ref('timetable_schedule_day_types')
+        rows:
+          - {schedule_name: Monday - Thursday, day_type: mon_thu, iso_day_of_week: null}
+          - {schedule_name: Mondays, day_type: mon_thu, iso_day_of_week: 1}
+          - {schedule_name: Friday, day_type: fri, iso_day_of_week: null}
+      - input: ref('day_types')
+        rows: *day_types
+      - input: ref('seed_line_frequencies')
+        rows: []
+    expect:
+      rows:
+        - {day_type: mon_thu, iso_day_of_week: null, service_hour: 8, valid_from: null, valid_to: "2026-11-23", scheduled_departures: 2, headway_count: 1, sum_headway_seconds: 1200, sum_headway_squared_seconds: 1440000, mean_headway_seconds: 1200, max_headway_seconds: 1200, scheduled_average_wait_seconds: 600, source_detail: Monday - Thursday, is_carried_forward: false, carried_from_valid_from: null}
+        - {day_type: mon_thu, iso_day_of_week: null, service_hour: 8, valid_from: "2026-11-23", valid_to: "2026-11-30", scheduled_departures: 2, headway_count: 1, sum_headway_seconds: 600, sum_headway_squared_seconds: 360000, mean_headway_seconds: 600, max_headway_seconds: 600, scheduled_average_wait_seconds: 300, source_detail: Monday - Thursday, is_carried_forward: false, carried_from_valid_from: null}
+        - {day_type: mon_thu, iso_day_of_week: 1, service_hour: 8, valid_from: "2026-11-30", valid_to: null, scheduled_departures: 2, headway_count: 1, sum_headway_seconds: 240, sum_headway_squared_seconds: 57600, mean_headway_seconds: 240, max_headway_seconds: 240, scheduled_average_wait_seconds: 120, source_detail: Mondays, is_carried_forward: false, carried_from_valid_from: null}
+        - {day_type: mon_thu, iso_day_of_week: 2, service_hour: 8, valid_from: "2026-11-30", valid_to: null, scheduled_departures: 2, headway_count: 1, sum_headway_seconds: 600, sum_headway_squared_seconds: 360000, mean_headway_seconds: 600, max_headway_seconds: 600, scheduled_average_wait_seconds: 300, source_detail: Monday - Thursday, is_carried_forward: true, carried_from_valid_from: "2026-11-23"}
+        - {day_type: mon_thu, iso_day_of_week: 3, service_hour: 8, valid_from: "2026-11-30", valid_to: null, scheduled_departures: 2, headway_count: 1, sum_headway_seconds: 600, sum_headway_squared_seconds: 360000, mean_headway_seconds: 600, max_headway_seconds: 600, scheduled_average_wait_seconds: 300, source_detail: Monday - Thursday, is_carried_forward: true, carried_from_valid_from: "2026-11-23"}
+        - {day_type: mon_thu, iso_day_of_week: 4, service_hour: 8, valid_from: "2026-11-30", valid_to: null, scheduled_departures: 2, headway_count: 1, sum_headway_seconds: 600, sum_headway_squared_seconds: 360000, mean_headway_seconds: 600, max_headway_seconds: 600, scheduled_average_wait_seconds: 300, source_detail: Monday - Thursday, is_carried_forward: true, carried_from_valid_from: "2026-11-23"}
+        - {day_type: fri, iso_day_of_week: null, service_hour: 8, valid_from: "2026-11-30", valid_to: null, scheduled_departures: 2, headway_count: 1, sum_headway_seconds: 300, sum_headway_squared_seconds: 90000, mean_headway_seconds: 300, max_headway_seconds: 300, scheduled_average_wait_seconds: 150, source_detail: Friday, is_carried_forward: false, carried_from_valid_from: null}
+
+  - name: int_scheduled_headways_no_earlier_cover_leaves_the_gap
+    description: >
+      Piccadilly at stop E, outbound. Both fetches, 23 November (the first
+      version) and 30 November, list only "Mondays" (08:00 and 08:04: 240
+      s, 57,600 s², wait 120 s). No version covers Tuesday to Thursday, so
+      nothing is carried (D79): each version has its Monday row only, and
+      the coverage tests still see Tuesday to Thursday as gaps.
+    model: int_scheduled_headways
+    overrides:
+      vars:
+        raw_start_date: "2026-11-01"
+    given:
+      - input: ref('stg_timetable')
+        rows:
+          - {poll_id: a, line_id: piccadilly, departure_stop_id: E, direction: outbound, dt: "2026-11-23", polled_at: "2026-11-23 03:00:00", schedule_name: Mondays, departure_minute_of_service_day: 480}
+          - {poll_id: a, line_id: piccadilly, departure_stop_id: E, direction: outbound, dt: "2026-11-23", polled_at: "2026-11-23 03:00:00", schedule_name: Mondays, departure_minute_of_service_day: 484}
+          - {poll_id: b, line_id: piccadilly, departure_stop_id: E, direction: outbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Mondays, departure_minute_of_service_day: 480}
+          - {poll_id: b, line_id: piccadilly, departure_stop_id: E, direction: outbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Mondays, departure_minute_of_service_day: 484}
+      - input: ref('timetable_schedule_day_types')
+        rows:
+          - {schedule_name: Mondays, day_type: mon_thu, iso_day_of_week: 1}
+      - input: ref('day_types')
+        rows: *day_types
+      - input: ref('seed_line_frequencies')
+        rows: []
+    expect:
+      rows:
+        - {day_type: mon_thu, iso_day_of_week: 1, service_hour: 8, valid_from: null, valid_to: "2026-11-30", sum_headway_seconds: 240, sum_headway_squared_seconds: 57600, scheduled_average_wait_seconds: 120, source_detail: Mondays, is_carried_forward: false, carried_from_valid_from: null}
+        - {day_type: mon_thu, iso_day_of_week: 1, service_hour: 8, valid_from: "2026-11-30", valid_to: null, sum_headway_seconds: 240, sum_headway_squared_seconds: 57600, scheduled_average_wait_seconds: 120, source_detail: Mondays, is_carried_forward: false, carried_from_valid_from: null}
+
+  - name: int_scheduled_headways_own_weekday_schedule_is_not_overridden
+    description: >
+      Hammersmith & City at stop F, inbound. The first version (23
+      November) lists "Monday - Thursday" (08:00 and 08:10: 600 s,
+      360,000 s², wait 300 s). The 30 November version lists "Mondays"
+      (08:00 and 08:04: 240 s, 57,600 s², wait 120 s) and "Tuesdays" (08:00
+      and 08:03: 180 s, 32,400 s², wait 90 s). Monday and Tuesday keep the
+      newer version's own schedules; only Wednesday and Thursday are
+      carried from the first version, so carried_from_valid_from is null
+      and is_carried_forward tells them apart (D79).
+    model: int_scheduled_headways
+    overrides:
+      vars:
+        raw_start_date: "2026-11-01"
+    given:
+      - input: ref('stg_timetable')
+        rows:
+          - {poll_id: a, line_id: hammersmith-city, departure_stop_id: F, direction: inbound, dt: "2026-11-23", polled_at: "2026-11-23 03:00:00", schedule_name: Monday - Thursday, departure_minute_of_service_day: 480}
+          - {poll_id: a, line_id: hammersmith-city, departure_stop_id: F, direction: inbound, dt: "2026-11-23", polled_at: "2026-11-23 03:00:00", schedule_name: Monday - Thursday, departure_minute_of_service_day: 490}
+          - {poll_id: b, line_id: hammersmith-city, departure_stop_id: F, direction: inbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Mondays, departure_minute_of_service_day: 480}
+          - {poll_id: b, line_id: hammersmith-city, departure_stop_id: F, direction: inbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Mondays, departure_minute_of_service_day: 484}
+          - {poll_id: b, line_id: hammersmith-city, departure_stop_id: F, direction: inbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Tuesdays, departure_minute_of_service_day: 480}
+          - {poll_id: b, line_id: hammersmith-city, departure_stop_id: F, direction: inbound, dt: "2026-11-30", polled_at: "2026-11-30 03:00:00", schedule_name: Tuesdays, departure_minute_of_service_day: 483}
+      - input: ref('timetable_schedule_day_types')
+        rows:
+          - {schedule_name: Monday - Thursday, day_type: mon_thu, iso_day_of_week: null}
+          - {schedule_name: Mondays, day_type: mon_thu, iso_day_of_week: 1}
+          - {schedule_name: Tuesdays, day_type: mon_thu, iso_day_of_week: 2}
+      - input: ref('day_types')
+        rows: *day_types
+      - input: ref('seed_line_frequencies')
+        rows: []
+    expect:
+      rows:
+        - {iso_day_of_week: null, valid_from: null, valid_to: "2026-11-30", sum_headway_seconds: 600, sum_headway_squared_seconds: 360000, scheduled_average_wait_seconds: 300, source_detail: Monday - Thursday, is_carried_forward: false, carried_from_valid_from: null}
+        - {iso_day_of_week: 1, valid_from: "2026-11-30", valid_to: null, sum_headway_seconds: 240, sum_headway_squared_seconds: 57600, scheduled_average_wait_seconds: 120, source_detail: Mondays, is_carried_forward: false, carried_from_valid_from: null}
+        - {iso_day_of_week: 2, valid_from: "2026-11-30", valid_to: null, sum_headway_seconds: 180, sum_headway_squared_seconds: 32400, scheduled_average_wait_seconds: 90, source_detail: Tuesdays, is_carried_forward: false, carried_from_valid_from: null}
+        - {iso_day_of_week: 3, valid_from: "2026-11-30", valid_to: null, sum_headway_seconds: 600, sum_headway_squared_seconds: 360000, scheduled_average_wait_seconds: 300, source_detail: Monday - Thursday, is_carried_forward: true, carried_from_valid_from: null}
+        - {iso_day_of_week: 4, valid_from: "2026-11-30", valid_to: null, sum_headway_seconds: 600, sum_headway_squared_seconds: 360000, scheduled_average_wait_seconds: 300, source_detail: Monday - Thursday, is_carried_forward: true, carried_from_valid_from: null}
+
   - name: int_measured_hours_gate_observation_and_excess_wait
     description: >
       Station X (Victoria outbound, core) on Wednesday 4 November 2026, GMT,
