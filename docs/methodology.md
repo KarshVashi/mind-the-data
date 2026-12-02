@@ -205,6 +205,8 @@ Scheduled headways come from TfL's weekly timetables for each measurement statio
 
 A schedule TfL names for one weekday ("Tuesdays") applies on that weekday only. Where a timetable also has a generic schedule ("Monday - Thursday"), the weekday's own schedule is used on its day and the generic one on the others, so no day counts two schedules' trains (D67, pending).
 
+If a newly fetched timetable has schedules for a day type but leaves one of its weekdays with none (on 30 November 2026 TfL renamed some weekday schedules "Mondays", leaving Tuesday to Thursday blank), that weekday keeps the schedule of the most recent earlier timetable that covered it until a fetch covers it again. Those rows are flagged as carried forward. A weekday no earlier timetable covers is never given a schedule: it is reported as a gap (D79).
+
 TfL returns no timetable for the Elizabeth line or the Overground, so those lines use estimated frequencies per station, hour band and day type (`seed_line_frequencies`, flagged `is_fallback`). Where two estimates disagreed, the lower frequency was used, so service is never judged against a busier timetable than the real one (D33).
 
 ### Headways and excess wait
@@ -452,6 +454,7 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D65 | A prediction with no direction takes one where the boards show it | measured (decided) |
 | D66 | Trains run measured at core and branch stations, not termini | measured, publishing (decided) |
 | D67 | A single-weekday timetable schedule applies on that weekday only | measured, stations (pending) |
+| D79 | A timetable that drops weekdays keeps the earlier schedule for them | measured, stations (decided) |
 | D68 | The Honesty Gap counts an hour only when two stations agree | measured (pending) |
 | D69 | Planned works under a suspension or delay code are engineering works; overruns count | declared (pending) |
 | D70 | Station views withhold their measured figures at an end of the line | stations (pending) |
