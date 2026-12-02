@@ -205,6 +205,8 @@ Scheduled headways come from TfL's weekly timetables for each measurement statio
 
 A schedule TfL names for one weekday ("Tuesdays") applies on that weekday only. Where a timetable also has a generic schedule ("Monday - Thursday"), the weekday's own schedule is used on its day and the generic one on the others, so no day counts two schedules' trains (D67, pending).
 
+If a newly fetched timetable has schedules for a day type but leaves one of its weekdays with none (on 30 November 2026 TfL renamed some weekday schedules "Mondays", leaving Tuesday to Thursday blank), that weekday keeps the schedule of the most recent earlier timetable that covered it until a fetch covers it again. Those rows are flagged as carried forward. A weekday no earlier timetable covers is never given a schedule: it is reported as a gap (D79).
+
 TfL returns no timetable for the Elizabeth line or the Overground, so those lines use estimated frequencies per station, hour band and day type (`seed_line_frequencies`, flagged `is_fallback`). Where two estimates disagreed, the lower frequency was used, so service is never judged against a busier timetable than the real one (D33).
 
 ### Headways and excess wait
@@ -460,6 +462,7 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D73 | Step-free outage hours are a lower bound, counted from sightings | station views (pending, unpublished) |
 | D74 | Disruption causes as TfL names them, not root causes (not published) | declared (pending) |
 | D75 | Board dropouts: a train seen either side of a station but not at it | station views, not published (pending) |
+| D79 | A timetable that drops weekdays keeps the earlier schedule for them | measured, stations (decided) |
 | [ADR-015](adr/015-divisions-seed-from-two-weeks.md), D56 | Divisions seeded from two weeks, provisional | declared, publishing (decided) |
 | D57 | Division size, monthly measure, promotion and relegation | declared, publishing (decided) |
 | D58 | Season table, April to March | declared, publishing (decided) |

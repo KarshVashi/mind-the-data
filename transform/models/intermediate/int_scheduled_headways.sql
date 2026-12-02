@@ -24,6 +24,14 @@
 -- one covers the day type's other weekdays, as one row for each: a day then
 -- matches exactly one schedule and no train is counted twice.
 --
+-- A version can leave a weekday of a day type it has schedules for with no
+-- schedule at all: on 30 November 2026 TfL renamed some stops' weekday
+-- schedule "Mondays" (with "Friday" beside it), so Tuesday to Thursday had
+-- none until the next weekly fetch. Such a weekday takes the schedule of
+-- the most recent earlier version of the same timetable that covers it,
+-- flagged `is_carried_forward` (D79). With no earlier version to take it
+-- from, the weekday stays a gap for the coverage tests to catch.
+--
 -- Rebuilt in full each run (ADR-012, extended to this model in D24): the
 -- timetables are a few hundred thousand rows a year, and a seed edit then
 -- reaches every version.
@@ -183,7 +191,7 @@ flagged as (
             = coalesce(specific_flags.valid_from, date '1900-01-01')
 ),
 
-timetabled as (
+own_schedules as (
     -- Single-weekday rows, and generic rows of a day type with no
     -- single-weekday schedule in the version, as they are.
     select
@@ -238,6 +246,145 @@ timetabled as (
         and not contains(flagged.specific_weekdays, weekdays.iso_day_of_week)
 ),
 
+-- Each version's weekdays that resolve to a schedule, per day type.
+covered_weekdays as (
+    select distinct
+        own_schedules.line_id,
+        own_schedules.naptan_id,
+        own_schedules.direction,
+        own_schedules.valid_from,
+        own_schedules.day_type,
+        weekdays.iso_day_of_week
+    from own_schedules
+    inner join {{ ref('day_types') }} as weekdays
+        on
+            own_schedules.day_type = weekdays.day_type
+            and (
+                own_schedules.iso_day_of_week is null
+                or own_schedules.iso_day_of_week = weekdays.iso_day_of_week
+            )
+),
+
+version_day_types as (
+    select distinct
+        line_id,
+        naptan_id,
+        direction,
+        valid_from,
+        valid_to,
+        day_type
+    from own_schedules
+),
+
+-- Weekdays of a day type the version has schedules for, but none on that
+-- weekday.
+uncovered_weekdays as (
+    select
+        versions.line_id,
+        versions.naptan_id,
+        versions.direction,
+        versions.valid_from,
+        versions.valid_to,
+        versions.day_type,
+        weekdays.iso_day_of_week
+    from version_day_types as versions
+    inner join {{ ref('day_types') }} as weekdays
+        on versions.day_type = weekdays.day_type
+    left join covered_weekdays as covered
+        on
+            versions.line_id = covered.line_id
+            and versions.naptan_id = covered.naptan_id
+            and versions.direction = covered.direction
+            and versions.day_type = covered.day_type
+            and weekdays.iso_day_of_week = covered.iso_day_of_week
+            and coalesce(versions.valid_from, date '1900-01-01')
+            = coalesce(covered.valid_from, date '1900-01-01')
+    where covered.line_id is null
+),
+
+-- The most recent earlier version that covers the weekday from its own
+-- schedules. The first version (null valid_from) is the earliest of all
+-- and has nothing to take from.
+carry_sources as (
+    select
+        uncovered.line_id,
+        uncovered.naptan_id,
+        uncovered.direction,
+        uncovered.valid_from,
+        uncovered.valid_to,
+        uncovered.day_type,
+        uncovered.iso_day_of_week,
+        covered.valid_from as source_valid_from,
+        row_number() over (
+            partition by
+                uncovered.line_id,
+                uncovered.naptan_id,
+                uncovered.direction,
+                uncovered.valid_from,
+                uncovered.day_type,
+                uncovered.iso_day_of_week
+            order by covered.valid_from desc nulls last
+        ) as recency
+    from uncovered_weekdays as uncovered
+    inner join covered_weekdays as covered
+        on
+            uncovered.line_id = covered.line_id
+            and uncovered.naptan_id = covered.naptan_id
+            and uncovered.direction = covered.direction
+            and uncovered.day_type = covered.day_type
+            and uncovered.iso_day_of_week = covered.iso_day_of_week
+            and (covered.valid_from is null or uncovered.valid_from > covered.valid_from)
+    where uncovered.valid_from is not null
+),
+
+-- The source version's rows for that weekday, under the newer version's
+-- validity and pinned to the weekday.
+carried as (
+    select
+        sources.line_id,
+        sources.naptan_id,
+        sources.direction,
+        sources.day_type,
+        sources.iso_day_of_week,
+        own_schedules.service_hour,
+        sources.valid_from,
+        sources.valid_to,
+        own_schedules.scheduled_departures,
+        own_schedules.headway_count,
+        own_schedules.sum_headway_seconds,
+        own_schedules.sum_headway_squared_seconds,
+        own_schedules.max_headway_seconds,
+        own_schedules.schedule_source,
+        own_schedules.source_detail,
+        own_schedules.timetable_fetched_at,
+        true as is_carried_forward,
+        sources.source_valid_from as carried_from_valid_from
+    from carry_sources as sources
+    inner join own_schedules
+        on
+            sources.line_id = own_schedules.line_id
+            and sources.naptan_id = own_schedules.naptan_id
+            and sources.direction = own_schedules.direction
+            and sources.day_type = own_schedules.day_type
+            and coalesce(sources.source_valid_from, date '1900-01-01')
+            = coalesce(own_schedules.valid_from, date '1900-01-01')
+            and (
+                own_schedules.iso_day_of_week is null
+                or sources.iso_day_of_week = own_schedules.iso_day_of_week
+            )
+    where sources.recency = 1
+),
+
+timetabled as (
+    select
+        *,
+        false as is_carried_forward,
+        cast(null as date) as carried_from_valid_from
+    from own_schedules
+    union all
+    select * from carried
+),
+
 timetabled_directions as (
     select distinct
         line_id,
@@ -265,7 +412,9 @@ fallback as (
         3600e0 / frequencies.trains_per_hour as max_headway_seconds,
         'seed_line_frequencies' as schedule_source,
         frequencies.source as source_detail,
-        cast(null as timestamp(6)) as timetable_fetched_at
+        cast(null as timestamp(6)) as timetable_fetched_at,
+        false as is_carried_forward,
+        cast(null as date) as carried_from_valid_from
     from {{ ref('seed_line_frequencies') }} as frequencies
     cross join unnest(array['inbound', 'outbound']) as directions (direction)
     cross join
@@ -312,6 +461,8 @@ select
     schedule_source = 'seed_line_frequencies' as is_fallback,
     source_detail,
     timetable_fetched_at,
+    is_carried_forward,
+    carried_from_valid_from,
     {{ row_key([
         'line_id',
         'naptan_id',
