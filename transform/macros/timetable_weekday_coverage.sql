@@ -57,7 +57,10 @@ version_spans as (
         coalesce(valid_from, date '{{ var("raw_start_date") }}') as first_date,
         coalesce(
             date_add('day', -1, valid_to),
-            cast(current_timestamp at time zone 'Europe/London' as date)
+            cast(
+                {{ london_local("cast(current_timestamp at time zone 'UTC' as timestamp(6))") }}
+                as date
+            )
         ) as last_date
     from day_type_versions
 ),
@@ -72,20 +75,20 @@ expected as (
         spans.day_type,
         weekdays.iso_day_of_week
     from version_spans as spans
-    -- Athena's sequence() takes timestamps, not dates. greatest() keeps it
-    -- valid for an empty span; the where drops that span.
+    -- sequence() rejects a stop before its start, so greatest() keeps an
+    -- empty span valid; the where drops it.
     cross join
         unnest(
             sequence(
-                cast(spans.first_date as timestamp),
-                cast(greatest(spans.first_date, spans.last_date) as timestamp),
+                spans.first_date,
+                greatest(spans.first_date, spans.last_date),
                 interval '1' day
             )
-        ) as span_dates (span_start)
+        ) as span_dates (span_date)
     inner join {{ ref('day_types') }} as weekdays
         on
             spans.day_type = weekdays.day_type
-            and day_of_week(span_dates.span_start) = weekdays.iso_day_of_week
+            and day_of_week(span_dates.span_date) = weekdays.iso_day_of_week
     where spans.first_date <= spans.last_date
 ),
 
