@@ -275,7 +275,11 @@ models:
       frequencies from seed_line_frequencies, flagged `is_fallback` (D33). Hours with no
       scheduled departure have no row and are not measured. The headway sums
       are additive, so rows of two service days in one London hour (Night
-      Tube) can be added. Rebuilt in full each run (ADR-012, D24).
+      Tube) can be added. A version that leaves a weekday of a day type it
+      has schedules for with no schedule takes that weekday's rows from the
+      most recent earlier version that covers it, flagged
+      `is_carried_forward` (D79); with no such version the weekday stays a
+      gap. Rebuilt in full each run (ADR-012, D24).
     columns:
       - name: scheduled_headway_key
         description: Row key, a hash of (line_id, naptan_id, direction, day_type, iso_day_of_week, service_hour, valid_from).
@@ -365,7 +369,20 @@ models:
         description: TfL schedule name, or the seed row's source.
         data_tests: [not_null]
       - name: timetable_fetched_at
-        description: When the timetable version was fetched, UTC; null for fallback rows.
+        description: When the timetable version was fetched, UTC (the source version's fetch for a carried row); null for fallback rows.
+      - name: is_carried_forward
+        description: >
+          The row is an earlier version's schedule for a weekday this version
+          leaves without one (D79). source_detail names that schedule and
+          carried_from_valid_from its version; valid_from and valid_to are
+          this version's.
+        data_tests: [not_null]
+      - name: carried_from_valid_from
+        description: >
+          valid_from of the version a carried row comes from; null when not
+          carried, or when carried from a timetable's first version. Checked
+          with the other carried-row rules by
+          assert_carried_schedules_come_from_an_earlier_version.
 
   - name: int_arrivals_directed
     description: >
