@@ -1,44 +1,52 @@
 # Cost
 
-**Partial month, projected run-rate.** The plan asks for the first full month (M7). The owner asked for the figure sooner, from the partial month, so this page covers 1 to 13 November 2026 and projects a month from the days since the pipeline settled. Re-run it after 1 December for the full month (commands at the end).
-
-All figures are AWS Cost Explorer, unblended, in USD, read on 2026-11-14. Day 14 is left out because Cost Explorer has not finished it.
+**November 2026, the first full month (M7).** All figures are AWS Cost Explorer, unblended, in USD, read on 2026-12-02 for 1 to 30 November. The `project` cost allocation tag is active, so the tagged figure is shown beside the account total; it only starts on 8 November (see Caveats). The partial-month analysis written on 14 November is kept below as history.
 
 ## Summary
 
 | | USD |
 | --- | --- |
-| Account, 1 to 13 November | 1.30 |
-| of which tagged `project = mind-the-data` (from 8 November) | 0.81 |
-| Steady-state day, 10 to 12 November (tagged) | 0.057 |
-| **Projected 30-day month, before VAT** | **about 1.80** |
-| Projected 30-day month, with 20% VAT | about 2.20 |
+| Account total, November, with VAT | 5.88 |
+| Account total, before VAT (Tax 0.98) | 4.90 |
+| of which tagged `project = mind-the-data` | 4.50 |
 | AWS Budget (H5): £5, set as | 6.50 |
+| Total with VAT as a share of the budget | 90% |
+| PLAN 11 estimate, £1.50 to £3.50, at the budget's 1.30 USD per £ | about 1.95 to 4.55 |
 
-The projection is the steady-state day x 30, plus storage growing through the month. Dev work makes it higher: 13 November, a day of dev queries, cost 0.12 USD, and a month of days like it would be about 3.60 USD before VAT. Either way it is inside the plan's estimate of £1.50 to £3.50 and the budget.
+**The month stayed inside the H5 budget but above the plan's estimate.** The total with VAT is 5.88 USD against 6.50. If the budget counts tax, its 80% alert (5.20) would have fired once VAT posted. Before VAT the account is 4.90 and the tagged spend 4.50, at or just over the top of the estimate. The 14 November projection was about 1.80 USD before VAT, from a steady day of 0.057 USD; the real month averaged about 0.15 USD a tagged day. S3 requests and Athena scans account for the gap.
 
-## By service, 1 to 13 November
+December will not be lower by itself: the every-station feed (M8) and its station models run for the whole month and storage keeps growing. These are Cost Explorer figures, not a breakdown of causes. What drove the S3 and Athena lines beyond the 14 November projection has not been split into pipeline and dev work for the second half of the month; the workgroup split further down covers 1 to 13 November only. Whether to cut cost is the owner's call.
+
+## By service, 1 to 30 November
 
 | Service | USD | Note |
 | --- | --- | --- |
-| Amazon S3 | 0.907 | requests, almost all of it (below); 0.661 tagged |
-| Tax | 0.210 | VAT, posted on 1 November |
-| Amazon Athena | 0.163 | 32.6 GB scanned; 0.152 tagged |
-| AWS Cost Explorer | 0.010 | the API calls behind this page |
-| Amazon ECR | 0.007 | not this project (untagged, no ECR in `infra/`) |
-| AWS Lambda, Glue, KMS, SNS, CloudWatch, EventBridge | 0.000 | inside the free tier |
-| **Total** | **1.296** | |
+| Amazon S3 | 3.407 | requests and storage (below); 3.135 tagged |
+| Amazon Athena | 1.377 | 1.366 tagged |
+| Tax | 0.980 | VAT |
+| AWS Cost Explorer | 0.100 | the API calls behind these reports |
+| Amazon ECR | 0.016 | not this project (untagged, no ECR in `infra/`) |
+| AmazonCloudWatch | 0.000 | under a tenth of a cent |
+| AWS Lambda, Glue, KMS, SNS, SQS, EventBridge | 0.000 | inside the free tier |
+| **Total** | **5.880** | |
 
-S3 by usage type:
+By usage type, tagged `project = mind-the-data` (4.50 USD of the total):
 
 | Usage type | Quantity | USD |
 | --- | --- | --- |
-| PUT, COPY, POST, LIST (Tier 1) | 108,565 requests | 0.575 |
-| GET and other reads (Tier 2) | 703,852 requests | 0.296 |
-| Storage | 1.16 GB-month | 0.033 |
-| Data transfer out | 1.3 GB | 0.000 (free allowance) |
+| S3 PUT, COPY, POST, LIST (Tier 1) | 354,080 requests | 1.876 |
+| S3 GET and other reads (Tier 2) | 2,508,985 requests | 1.054 |
+| Athena data scanned | 0.273 TB | 1.366 |
+| S3 storage | 8.17 GB-month | 0.196 |
+| Data transfer out | 0.27 GB | 0.005 |
 
-## Steady state
+Against the plan: PUTs at 354,000 are 2.5 times the 140,000 in PLAN 11 (the poller writes about five objects a minute, and from the M8 deploy a sixth feed); reads average about 83,000 a day against 31,000 on the 14 November steady day; Athena at 273 GB is 4.5 to 9 times the 30 to 60 GB assumed. Storage is on plan.
+
+## History: partial month, 1 to 13 November
+
+The text below is the 14 November partial-month report, unchanged except for its headings. Its projection (about 1.80 USD a month before VAT) was too low; see the summary above.
+
+### Steady state
 
 From 10 November the collector, the daily transform and the ops checks ran with little dev work. A tagged day then costs:
 
@@ -52,7 +60,7 @@ From 10 November the collector, the daily transform and the ops checks ran with 
 
 **What drives it.** S3 PUT requests are two thirds of the bill. The poller writes about five objects a minute (one per feed per poll, ADR-003), about 216,000 a month, against the plan's estimate of 140,000 (PLAN 11). They cost about 1.15 USD a month and do not grow. Storage grows by about 0.2 GB a day and is the only line that rises month on month; it reaches the plan's figure of about £1.50 a month after a year. Athena in prod is pennies: staging reads two days of raw a run.
 
-## Every station (M8, ADR-016)
+### Every station (M8, ADR-016)
 
 From the M8 deploy, the collector also reads `Line/{id}/Arrivals` for every line each minute. That adds one object a minute and about 20 calls a minute. Estimated from the 50-station feed (about 51 KB gzipped a minute at 08:00 on 16 November):
 
@@ -63,9 +71,9 @@ From the M8 deploy, the collector also reads `Line/{id}/Arrivals` for every line
 | Athena (two staging models each read the feed's lookback window, ~0.36 GB gzipped a day) | ~65 GB scanned | ~0.33 |
 | Lambda (poller at 1024 MB, ~216,000 GB-s), Glue | inside the free tier | 0 |
 
-That is about $0.80 a month more at first, rising by about $0.25 for each month of data kept, before Intelligent-Tiering lowers older objects. The first full month after the deploy is checked against Cost Explorer and recorded here.
+That is about $0.80 a month more at first, rising by about $0.25 for each month of data kept, before Intelligent-Tiering lowers older objects. November (the first full month after the deploy) is in the summary above: the request and Athena lines came in higher than this estimate plus the earlier projection.
 
-## Dev Athena scans inflate the partial month
+### Dev Athena scans inflate the partial month
 
 The first two weeks included the week-one review, the M4 gate rechecks and dbt runs against the dev database, all through the dev workgroup. Athena's per-workgroup metrics for 1 to 13 November (CloudWatch `AWS/Athena ProcessedBytes`, successful queries):
 
