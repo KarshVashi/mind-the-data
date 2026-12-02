@@ -10,6 +10,14 @@
   missing. Day types the version has no schedule for are not checked; that
   is the frequency seed's and the timetable fetch's business.
 
+  Only weekdays the version was in force on are checked: London dates from
+  valid_from (raw_start_date for the first version) up to the day before
+  valid_to, or up to today for the current version, as int_measured_hours
+  applies them. A version replaced before one of its day type's weekdays
+  came round never governs that weekday, so the weekday is not a gap.
+  Weekdays filled from an earlier version (D79, `is_carried_forward`)
+  count as covered: the consumers read those rows like any other.
+
   `measurement_stations` picks the rows at stations in
   seed_measurement_stations (true) or at every other station (false), so
   the two singular tests can carry different severities.
@@ -21,6 +29,7 @@ with timetabled as (
         naptan_id,
         direction,
         valid_from,
+        valid_to,
         day_type,
         iso_day_of_week
     from {{ ref('int_scheduled_headways') }}
@@ -33,21 +42,54 @@ day_type_versions as (
         naptan_id,
         direction,
         valid_from,
+        valid_to,
         day_type
     from timetabled
 ),
 
-expected as (
+version_spans as (
     select
-        versions.line_id,
-        versions.naptan_id,
-        versions.direction,
-        versions.valid_from,
-        versions.day_type,
+        line_id,
+        naptan_id,
+        direction,
+        valid_from,
+        day_type,
+        coalesce(valid_from, date '{{ var("raw_start_date") }}') as first_date,
+        coalesce(
+            date_add('day', -1, valid_to),
+            cast(
+                {{ london_local("cast(current_timestamp at time zone 'UTC' as timestamp(6))") }}
+                as date
+            )
+        ) as last_date
+    from day_type_versions
+),
+
+-- Weekdays of the version's day type that fall on a date it was in force.
+expected as (
+    select distinct
+        spans.line_id,
+        spans.naptan_id,
+        spans.direction,
+        spans.valid_from,
+        spans.day_type,
         weekdays.iso_day_of_week
-    from day_type_versions as versions
+    from version_spans as spans
+    -- sequence() rejects a stop before its start, so greatest() keeps an
+    -- empty span valid; the where drops it.
+    cross join
+        unnest(
+            sequence(
+                spans.first_date,
+                greatest(spans.first_date, spans.last_date),
+                interval '1' day
+            )
+        ) as span_dates (span_date)
     inner join {{ ref('day_types') }} as weekdays
-        on versions.day_type = weekdays.day_type
+        on
+            spans.day_type = weekdays.day_type
+            and day_of_week(span_dates.span_date) = weekdays.iso_day_of_week
+    where spans.first_date <= spans.last_date
 ),
 
 uncovered as (
