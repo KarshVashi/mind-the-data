@@ -26,8 +26,9 @@ from mind_the_data.publish.league import Window
 from mind_the_data.publish.marts import CountdownDriftRow, LineInfo, SegmentBandRow
 
 JOURNEY_PATH_TEMPLATE = "journey/{iso_week}.json"
-# The decisions the figures in this file wait on (docs/DECISIONS.md).
-JOURNEY_OPEN_DECISIONS = ("D71", "D72")
+# The decisions the figures in this file wait on (docs/DECISIONS.md). D71 and
+# D72 were settled on 2026-12-02; the field stays for any later change.
+JOURNEY_OPEN_DECISIONS: tuple[str, ...] = ()
 
 NOT_FOLLOWED = "vehicle_ids_not_followed"
 NO_RUNS_THIS_WEEK = "no_runs_this_week"

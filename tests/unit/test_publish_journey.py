@@ -141,7 +141,7 @@ def test_time_bands_and_thresholds_come_from_the_seeds_and_vars() -> None:
         "segment_max_run_seconds": 900,
         "countdown_min_matched": 200,
     }
-    assert doc["open_decisions"] == ["D71", "D72"]
+    assert doc["open_decisions"] == []
 
 
 def test_journey_flag_off_writes_nothing_and_no_block() -> None:

@@ -21,7 +21,7 @@ The deadline is 72 hours after the item enters this inbox. Unless a section says
 
 ## Pending
 
-D1 and D67 to D75 are open. D71, D72 and D73 now have publishing built behind flags that are off (2026-12-01); switching them on waits on these items.
+D1, D67, D68, D69, D70, D74 and D75 are open. D71, D72 and D73 were settled by the owner on 2026-12-02 as implemented and published behind their flags; their entries stay below with the detail.
 
 ### D67. A single-weekday timetable schedule applies on that weekday only
 
@@ -151,6 +151,7 @@ D1 and D67 to D75 are open. D71, D72 and D73 now have publishing built behind fl
 
 ### D71. Countdown drift: how a prediction is matched and scored
 
+- **Settled 2026-12-02 (owner):** option 1, as implemented, published per line and horizon in `journey/{iso_week}.json` once `JOURNEY_PUBLISH_ENABLED` is on. The caveat above goes wherever a figure appears.
 - **Entered:** 2026-11-20. **Deadline:** 2026-11-23 12:00 UTC (a reminder only). **Class:** `never-default` (a new metric's definition; nothing is published until it is settled). **Default:** none; recommended as implemented.
 - **Question:** does "2 min" on the board mean two minutes? New models `int_prediction_errors` and `rpt_prediction_accuracy` score TfL's countdown at 2, 5 and 10 minutes out, per line and London week. Methodology, section 3, "Countdown drift".
 - **The caveat, to be stated wherever a figure appears:** the "actual" arrival is inferred from the predictions themselves: TfL's last prediction before the train left the board, at about one-minute poll resolution (PLAN 7.2). This measures how far TfL's countdown drifts before the end. It is not checked against an independent clock. Countdowns under 2 minutes are too close to the prediction that sets the arrival time and are not scored.
@@ -172,6 +173,7 @@ D1 and D67 to D75 are open. D71, D72 and D73 now have publishing built behind fl
 
 ### D72. Segment run times: which lines, which pairs, and what a time means
 
+- **Settled 2026-12-02 (owner):** as implemented, with the publishing rules below: arrival to arrival with one dwell, at least 30 runs per band, Circle and Hammersmith & City withheld (D52), part weeks withheld, the Elizabeth line and Overground out. Published in `journey/{iso_week}.json` once `JOURNEY_PUBLISH_ENABLED` is on.
 - **Entered:** 2026-11-20. **Deadline:** 2026-11-23 18:00 UTC (a reminder only). **Class:** `never-default` (metric semantics; a published figure would follow). **Default:** none; the models are built but nothing is published.
 - **Context:** the every-station feed (M8) lets a vehicle id be followed from station to station, so the time between adjacent stations can be measured and the slowest and least predictable segments found per line (exploratory work toward v2).
 - **Implemented** (`int_segment_run_times`, `rpt_segment_run_times_weekly`, both tagged `exploratory`, not published):
@@ -194,6 +196,7 @@ D1 and D67 to D75 are open. D71, D72 and D73 now have publishing built behind fl
 
 ### D73. Step-free outage hours are a lower bound, counted from sightings
 
+- **Settled 2026-12-02 (owner):** the lower-bound reading, as implemented. Four weeks of feed exist (4 to 29 November), so it is published in the station files once `STEP_FREE_PUBLISH_ENABLED` is on.
 - **Entered:** 2026-11-20. **Deadline:** 2026-11-23 18:00 UTC (a reminder only). **Class:** `never-default` (metric semantics; a publish is a separate, later step). **Default:** as implemented, unpublished.
 - **Context:** the stop disruption feed (every 5 minutes) lists only faults that exist at the poll. It has no clear time, so how long a lift was out cannot be read, only how long it was listed.
 - **Implemented** (`int_step_free_slots`, `int_step_free_outages`, `rpt_step_free_weekly`, tagged `station`, unpublished):
@@ -942,4 +945,7 @@ These come from the M7 hardening work (`feat/collate-c-m7`). D62 was not used. T
 | 2026-11-15 | D56 to D61 League mechanics, ADR-015 (owner) | All accepted. D57 amended: a provisional month moves no one. D60: five 2027 strike rows added. |
 | 2026-11-15 | D63, D64 Open data licence and Iceberg maintenance (owner) | CC BY 4.0 for the published figures; `LICENSE` and `LICENSE-DATA` added. Maintenance as built. |
 | 2026-11-18 | D65, D66 Missing prediction directions and trains run without termini (owner) | Both accepted as implemented: a missing direction is filled from the same train (vehicle-id lines) or a one-way platform away from turnbacks, never for terminating trains or "Platform Unknown"; trains run is measured at core and branch stations only. Contract `schema_version` 0.8.0; W46 restated (Metropolitan trains run 67.5% to 76.7%, District 68.1% to 74.0%). |
+| 2026-12-02 | D71 Countdown drift (owner) | As implemented: nearest countdown within 30 s of 2, 5 and 10 minutes, 200 matched predictions to show, published in the journey file. |
+| 2026-12-02 | D72 Segment run times (owner) | As implemented: arrival to arrival with one dwell, 30 runs per band, Circle and Hammersmith & City and part weeks withheld, published in the journey file. |
+| 2026-12-02 | D73 Step-free outage hours (owner) | As implemented: a lower bound from sightings, `not_observed` weeks null, published in the station files. |
 | 2026-12-02 | D79 A timetable that drops weekdays keeps the earlier schedule for them (owner) | Carry forward: a weekday a timetable version leaves without a schedule takes the most recent earlier version's schedule for it, flagged `is_carried_forward`; with no earlier cover it stays a gap. Unblocks prod `transform-daily`, failing since 30 November. |

@@ -83,7 +83,7 @@ PUBLISH_WORKGROUP = "mind-the-data-prod"
 # The station files are written only when this is "true", so a missing or broken
 # station mart can never stop the Monday league publish.
 STATIONS_ENABLED_VAR = "STATIONS_PUBLISH_ENABLED"
-# Figures whose metric decisions are still open (D71, D72, D73) go out only
+# Step-free and journey figures (D71 to D73, settled 2026-12-02) go out only
 # when their own flag is "true"; a dry run in publish-weekly.yml always
 # includes them so they can be inspected first.
 STEP_FREE_ENABLED_VAR = "STEP_FREE_PUBLISH_ENABLED"
