@@ -2,8 +2,10 @@ name: ops-daytime
 
 # The strict arrivals check, which only means something in service hours:
 # every configured line must show predictions at its station in the last
-# 15 minutes of raw arrivals. Reads what the collector stored, as
-# mtd-ci-observer, so no TfL call and no TfL key are involved. One open issue
+# 15 minutes of raw arrivals. Only judged between 07:00 and 22:00 London time:
+# GitHub can start a scheduled run hours late, and the check then skips with
+# a notice instead of reading quiet boards as faults (issue 67). Reads what
+# the collector stored, as mtd-ci-observer, so no TfL call and no TfL key are involved. One open issue
 # labelled ops-daytime while it fails (docs/runbook.md, Ops workflows).
 #
 # A manual run can also re-record the TfL test fixtures anonymously and
@@ -87,18 +89,32 @@ jobs:
         id: report
         if: steps.aws.outcome == 'success'
         env:
+          EVENT: ${{ github.event_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # 0: on target, 3: something missed it, anything else: the report broke.
+          # 0: on target, 3: something missed it, 4: started outside the daytime
+          # window (a late schedule), anything else: the report broke.
           rc=0
-          uv run --locked --no-dev python scripts/ops_report.py daytime \
+          # A manual run is a person choosing the moment, so it skips the window.
+          flags=""
+          if [ "$EVENT" = workflow_dispatch ]; then flags="--ignore-window"; fi
+          uv run --locked --no-dev python scripts/ops_report.py daytime $flags \
             --out report.md --footer "Run: $RUN_URL" || rc=$?
-          case $rc in 0) status=passing ;; 3) status=failing ;; *) exit "$rc" ;; esac
+          case $rc in
+            0) status=passing ;;
+            3) status=failing ;;
+            4)
+              echo "::notice title=ops-daytime skipped::Ran outside 07:00 to 22:00 London time (GitHub started the schedule late); quiet boards are normal then. No issue opened or changed."
+              echo "status=skipped" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            *) exit "$rc" ;;
+          esac
           echo "status=$status" >> "$GITHUB_OUTPUT"
           cat report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: issue
-        if: steps.report.outcome == 'success'
+        if: steps.report.outcome == 'success' && steps.report.outputs.status != 'skipped'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

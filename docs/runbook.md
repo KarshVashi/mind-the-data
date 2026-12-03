@@ -857,7 +857,7 @@ Scheduled checks that answer "is the collector healthy?" without anyone asking. 
 
 Each run writes its report to the run summary. When something misses its target, it opens one issue with that label, or comments on the open one. The first run that meets every target closes it. So an open `ops-health`, `ops-publish` or `ops-daytime` issue means something is wrong now.
 
-The daytime check reads what the collector stored rather than calling TfL. CI never needs the TfL key, and the check tests the data the league table is built from.
+The daytime check only judges runs that start between 07:00 and 22:00 London time. GitHub can start a scheduled run hours late (the 12:00 UTC run started at 01:32 on 1 December 2026, when many lines have no trains), so a run outside the window ends with a notice and neither opens nor closes an issue. A manual run ignores the window. The daytime check reads what the collector stored rather than calling TfL. CI never needs the TfL key, and the check tests the data the league table is built from.
 
 **Turning them on.** They run once the `AWS_OBSERVER_ROLE_ARN` or `AWS_ACCOUNT_ID` repository variable is set (see "Repository variables"). `make bootstrap-apply` sets it from the bootstrap outputs (H6, step 3), so after the apply that created `mtd-ci-observer` there is nothing more to do. To check:
 
