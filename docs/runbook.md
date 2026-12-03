@@ -205,6 +205,16 @@ From now on:
 | `DBT_ATHENA_WORKGROUP_PROD` | `mind-the-data-prod` | transform-daily |
 | `DBT_ATHENA_SCHEMA_PROD` | `mind_the_data_prod` | transform-daily |
 
+Publish flags are separate repository variables, read by `publish-weekly.yml`. Each is off unless set to `true`, and a `dry_run` always behaves as if all three were on, so the files can be checked in the run's artifact first (docs/site-integration.md, schema 0.10.0):
+
+| Variable | Publishes | Set when |
+| --- | --- | --- |
+| `STATIONS_PUBLISH_ENABLED` | `stations/` files and the `stations` block in `meta/index.json` | the first full every-station week passes the station gate (`transform/analyses/station_gate_week.sql`) and the D70 termini list is checked |
+| `STEP_FREE_PUBLISH_ENABLED` | step-free outages in the station files | D73 is settled (needs `STATIONS_PUBLISH_ENABLED`) |
+| `JOURNEY_PUBLISH_ENABLED` | `journey/{iso_week}.json` and the `journey` block | D71 and D72 are settled |
+
+`gh variable set STATIONS_PUBLISH_ENABLED --body true` switches one on; `gh variable delete STATIONS_PUBLISH_ENABLED` switches it off. Nothing already uploaded is deleted.
+
 A variable that is set wins over the derived value, so the explicit variables still work. Set one only when a name really differs, for example after renaming a bucket or changing the `ci_name_prefix` or `resource_prefix` defaults in Terraform. `ALERT_EMAIL` is separate and optional (see "Alert email").
 
 The `DBT_ATHENA_*_PROD` variables were copied by hand before `AWS_ACCOUNT_ID` existed. To drop them, set `AWS_ACCOUNT_ID` (or run `make bootstrap-apply`), then delete each one whose value equals its derived value. This deletes only exact matches and prints any that differ. Leave the bootstrap-set variables alone: the next `make bootstrap-apply` sets them again anyway.

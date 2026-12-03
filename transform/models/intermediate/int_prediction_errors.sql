@@ -1,11 +1,14 @@
 {{
     config(
-        tags=['exploratory'],
+        tags=['station'],
         materialized='table',
     )
 }}
 
 -- How far TfL's countdown drifts before a train arrives (D71, pending).
+-- Tagged `station` so prod builds it in the station step, whose failure
+-- never fails the line-level build; the journey file publishes the weekly
+-- report behind JOURNEY_PUBLISH_ENABLED.
 -- One row per inferred arrival and horizon: the arrival's train, picked by
 -- vehicle id, as the same board listed it when its countdown read about
 -- that many minutes. Arrivals with no such prediction stay as unmatched

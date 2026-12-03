@@ -41,6 +41,11 @@ DECLARED_OUTPUTS = (
     "dim_lines",
 )
 MEASURED_OUTPUTS = ("fct_line_measured_daily", "fct_line_weekly_measured")
+# Read from the measured path but not gated by it: countdown drift (D71) reads
+# int_inferred_arrivals, not int_measured_hours, so a failed gate never blocks
+# it. The journey file publishes a horizon only for a week whose arrivals
+# cover all seven days, so a build that stopped part way is never shown.
+JOURNEY_OUTPUTS = ("rpt_prediction_accuracy",)
 
 
 def _parents() -> dict[str, set[str]]:
@@ -98,7 +103,7 @@ def test_export_reads_only_measured_tables_from_the_measured_path() -> None:
     measured_path = {
         node for node in parents if set(MEASURED_ROOTS) & (_ancestors(node, parents) | {node})
     }
-    assert read & measured_path == set(MEASURED_OUTPUTS)
+    assert read & measured_path == set(MEASURED_OUTPUTS) | set(JOURNEY_OUTPUTS)
 
 
 def test_gate_test_runs_at_the_configured_severity() -> None:

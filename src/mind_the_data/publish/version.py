@@ -6,4 +6,4 @@ which pulls in jsonschema.
 """
 
 # Minor bump for an additive change (a new file or field), major for a breaking one.
-SCHEMA_VERSION = "0.9.0"
+SCHEMA_VERSION = "0.10.0"

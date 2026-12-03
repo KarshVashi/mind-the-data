@@ -30,6 +30,9 @@ class LineInfo:
     is_low_volume: bool
     # seed_measured_lines scores the line in the measured view (D43).
     is_measured: bool = False
+    # seed_vehicle_id_lines follows one train by its vehicle id (D27): the
+    # only lines with segment run times (D72) and countdown drift (D71).
+    links_by_vehicle_id: bool = False
 
 
 @dataclass(frozen=True)
@@ -341,6 +344,61 @@ class StationMeasuredRow:
     measured_withheld_reason: str | None
 
 
+@dataclass(frozen=True)
+class StationStepFreeRow:
+    """One row of fct_station_step_free_weekly (D73)."""
+
+    week_start: date
+    naptan_id: str
+    step_free_status: str
+    outage_hours_seen: float | None
+    planned_hours_seen: float | None
+    unplanned_hours_seen: float | None
+    missing_hours_inside: float | None
+    episodes: int | None
+    episodes_started: int | None
+    repeat_offender: bool | None
+    observed_share: float
+
+
+@dataclass(frozen=True)
+class SegmentBandRow:
+    """One row of rpt_segment_run_times_banded (D72): a segment, band and week."""
+
+    week_start: date
+    line_id: str
+    direction: str
+    from_naptan_id: str
+    to_naptan_id: str
+    time_band: str
+    runs: int
+    p50_seconds: int | None
+    p90_seconds: int | None
+    paired_share: float | None
+    is_partial_id_line: bool
+    measured_status: str
+    measured_withheld_reason: str | None
+
+
+@dataclass(frozen=True)
+class CountdownDriftRow:
+    """One row of rpt_prediction_accuracy (D71): a line, week and countdown horizon."""
+
+    week_start: date
+    line_id: str
+    horizon_minutes: int
+    days_with_arrivals: int
+    eligible_arrivals: int
+    matched_predictions: int
+    matched_share: float
+    median_abs_error_seconds: float | None
+    p90_abs_error_seconds: float | None
+    median_signed_error_seconds: float | None
+    within_60s_share: float | None
+    countdown_minute_seconds: float | None
+    is_shown: bool
+
+
 class Marts(Protocol):
     def latest_minute_london(self) -> datetime | None: ...
     def lines(self) -> list[LineInfo]: ...
@@ -359,6 +417,9 @@ class Marts(Protocol):
     def stations(self) -> list[StationInfo]: ...
     def station_disruption_weekly(self, end: date) -> list[StationDisruptionRow]: ...
     def station_measured_weekly(self, end: date) -> list[StationMeasuredRow]: ...
+    def station_step_free_weekly(self, end: date) -> list[StationStepFreeRow]: ...
+    def segment_run_times(self, end: date) -> list[SegmentBandRow]: ...
+    def countdown_drift(self, end: date) -> list[CountdownDriftRow]: ...
 
 
 # ---- Parsing ---------------------------------------------------------------
@@ -422,6 +483,7 @@ def parse_line(cells: Cells) -> LineInfo:
         colour=_req(cells, "colour"),
         is_low_volume=_bool(cells, "is_low_volume"),
         is_measured=_opt(cells, "is_measured") == "true",
+        links_by_vehicle_id=_opt(cells, "links_by_vehicle_id") == "true",
     )
 
 
@@ -691,6 +753,62 @@ def parse_station_measured(cells: Cells) -> StationMeasuredRow:
     )
 
 
+def _opt_bool(cells: Cells, name: str) -> bool | None:
+    return None if _opt(cells, name) is None else _bool(cells, name)
+
+
+def parse_station_step_free(cells: Cells) -> StationStepFreeRow:
+    return StationStepFreeRow(
+        week_start=_date(cells, "week_start"),
+        naptan_id=_req(cells, "naptan_id"),
+        step_free_status=_req(cells, "step_free_status"),
+        outage_hours_seen=_opt_float(cells, "outage_hours_seen"),
+        planned_hours_seen=_opt_float(cells, "planned_hours_seen"),
+        unplanned_hours_seen=_opt_float(cells, "unplanned_hours_seen"),
+        missing_hours_inside=_opt_float(cells, "missing_hours_inside"),
+        episodes=_opt_int(cells, "episodes"),
+        episodes_started=_opt_int(cells, "episodes_started"),
+        repeat_offender=_opt_bool(cells, "repeat_offender"),
+        observed_share=_float(cells, "observed_share"),
+    )
+
+
+def parse_segment_band(cells: Cells) -> SegmentBandRow:
+    return SegmentBandRow(
+        week_start=_date(cells, "week_start"),
+        line_id=_req(cells, "line_id"),
+        direction=_req(cells, "direction"),
+        from_naptan_id=_req(cells, "from_naptan_id"),
+        to_naptan_id=_req(cells, "to_naptan_id"),
+        time_band=_req(cells, "time_band"),
+        runs=_int(cells, "runs"),
+        p50_seconds=_opt_int(cells, "p50_seconds"),
+        p90_seconds=_opt_int(cells, "p90_seconds"),
+        paired_share=_opt_float(cells, "paired_share"),
+        is_partial_id_line=_bool(cells, "is_partial_id_line"),
+        measured_status=_req(cells, "measured_status"),
+        measured_withheld_reason=_opt(cells, "measured_withheld_reason"),
+    )
+
+
+def parse_countdown_drift(cells: Cells) -> CountdownDriftRow:
+    return CountdownDriftRow(
+        week_start=_date(cells, "week_start"),
+        line_id=_req(cells, "line_id"),
+        horizon_minutes=_int(cells, "horizon_minutes"),
+        days_with_arrivals=_int(cells, "days_with_arrivals"),
+        eligible_arrivals=_int(cells, "eligible_arrivals"),
+        matched_predictions=_int(cells, "matched_predictions"),
+        matched_share=_float(cells, "matched_share"),
+        median_abs_error_seconds=_opt_float(cells, "median_abs_error_seconds"),
+        p90_abs_error_seconds=_opt_float(cells, "p90_abs_error_seconds"),
+        median_signed_error_seconds=_opt_float(cells, "median_signed_error_seconds"),
+        within_60s_share=_opt_float(cells, "within_60s_share"),
+        countdown_minute_seconds=_opt_float(cells, "countdown_minute_seconds"),
+        is_shown=_bool(cells, "is_shown"),
+    )
+
+
 # ---- Queries ---------------------------------------------------------------
 
 DAILY_COLUMNS = (
@@ -769,13 +887,26 @@ STATUS_MIX_COLUMNS = "line_id, week_start, status_severity, is_planned, time_ban
 # Station files carry a bounded history: about 430 stations with two or more
 # line-directions each would pass the 50,000-row guard after roughly 30 weeks.
 STATION_HISTORY_WEEKS = 12
-STATION_STEMS = ("stations", "station_disruption", "station_measured")
+# Journey files (segment run times by band, countdown drift) cover fewer
+# weeks: a week holds about 3,000 to 4,000 segment-band rows, so 6 weeks stay
+# well under the 50,000-row guard.
+JOURNEY_HISTORY_WEEKS = 6
+# Marts that may not exist yet in a database: their absence reads as no rows,
+# so a missing optional mart never stops the Monday league publish.
+STATION_STEMS = (
+    "stations",
+    "station_disruption",
+    "station_measured",
+    "station_step_free",
+    "segment_run_times",
+    "countdown_drift",
+)
 
 
-def station_history_filter(end: date) -> str:
-    """The last STATION_HISTORY_WEEKS weeks up to the export week, not up to today."""
+def station_history_filter(end: date, weeks: int = STATION_HISTORY_WEEKS) -> str:
+    """The last `weeks` weeks up to the export week, not up to today."""
     # queries() builds every statement, with date.min for the windowless ones.
-    span = timedelta(weeks=STATION_HISTORY_WEEKS)
+    span = timedelta(weeks=weeks)
     start = date.min if end - date.min < span else end - span
     return f"week_start between date '{start.isoformat()}' and date '{end.isoformat()}'"
 
@@ -792,6 +923,23 @@ STATION_MEASURED_COLUMNS = (
     "measured_status, measured_withheld_reason"
 )
 
+STATION_STEP_FREE_COLUMNS = (
+    "week_start, naptan_id, step_free_status, outage_hours_seen, planned_hours_seen, "
+    "unplanned_hours_seen, missing_hours_inside, episodes, episodes_started, "
+    "repeat_offender, observed_share"
+)
+SEGMENT_BAND_COLUMNS = (
+    "week_start, line_id, direction, from_naptan_id, to_naptan_id, time_band, runs, "
+    "p50_seconds, p90_seconds, paired_share, is_partial_id_line, measured_status, "
+    "measured_withheld_reason"
+)
+COUNTDOWN_DRIFT_COLUMNS = (
+    "week_start, line_id, horizon_minutes, days_with_arrivals, eligible_arrivals, "
+    "matched_predictions, "
+    "matched_share, median_abs_error_seconds, p90_abs_error_seconds, "
+    "median_signed_error_seconds, within_60s_share, countdown_minute_seconds, is_shown"
+)
+
 
 def queries(database: str, start: date, end: date) -> dict[str, str]:
     """The SELECTs behind each recorded file, keyed by file stem."""
@@ -799,10 +947,13 @@ def queries(database: str, start: date, end: date) -> dict[str, str]:
     return {
         "lines": (
             "select lines.line_id, lines.line_name, lines.mode_name, lines.colour, "
-            "lines.is_low_volume, coalesce(measured.is_measured, false) as is_measured "
+            "lines.is_low_volume, coalesce(measured.is_measured, false) as is_measured, "
+            "coalesce(links.link_by_vehicle_id, false) as links_by_vehicle_id "
             f"from {database}.dim_lines as lines "
             f"left join {database}.seed_measured_lines as measured "
-            "on lines.line_id = measured.line_id order by lines.line_id"
+            "on lines.line_id = measured.line_id "
+            f"left join {database}.seed_vehicle_id_lines as links "
+            "on lines.line_id = links.line_id order by lines.line_id"
         ),
         "daily": (
             f"select {DAILY_COLUMNS} from {database}.fct_line_daily "
@@ -886,6 +1037,23 @@ def queries(database: str, start: date, end: date) -> dict[str, str]:
             f"from {database}.fct_station_weekly_measured "
             f"where {station_history_filter(end)} "
             "order by week_start, naptan_id, line_id, direction"
+        ),
+        "station_step_free": (
+            f"select {STATION_STEP_FREE_COLUMNS} "
+            f"from {database}.fct_station_step_free_weekly "
+            f"where {station_history_filter(end)} order by week_start, naptan_id"
+        ),
+        "segment_run_times": (
+            f"select {SEGMENT_BAND_COLUMNS} "
+            f"from {database}.rpt_segment_run_times_banded "
+            f"where {station_history_filter(end, JOURNEY_HISTORY_WEEKS)} "
+            "order by week_start, line_id, direction, from_naptan_id, to_naptan_id, time_band"
+        ),
+        "countdown_drift": (
+            f"select {COUNTDOWN_DRIFT_COLUMNS} "
+            f"from {database}.rpt_prediction_accuracy "
+            f"where {station_history_filter(end, JOURNEY_HISTORY_WEEKS)} "
+            "order by week_start, line_id, horizon_minutes"
         ),
     }
 
@@ -992,6 +1160,15 @@ class RecordedMarts:
 
     def station_measured_weekly(self, end: date) -> list[StationMeasuredRow]:
         return [parse_station_measured(c) for c in self._optional("station_measured")]
+
+    def station_step_free_weekly(self, end: date) -> list[StationStepFreeRow]:
+        return [parse_station_step_free(c) for c in self._optional("station_step_free")]
+
+    def segment_run_times(self, end: date) -> list[SegmentBandRow]:
+        return [parse_segment_band(c) for c in self._optional("segment_run_times")]
+
+    def countdown_drift(self, end: date) -> list[CountdownDriftRow]:
+        return [parse_countdown_drift(c) for c in self._optional("countdown_drift")]
 
 
 class AthenaMarts:
@@ -1101,6 +1278,16 @@ class AthenaMarts:
 
     def station_measured_weekly(self, end: date) -> list[StationMeasuredRow]:
         return [parse_station_measured(c) for c in self._run_station("station_measured", end)]
+
+    def station_step_free_weekly(self, end: date) -> list[StationStepFreeRow]:
+        rows = self._run_station("station_step_free", end)
+        return [parse_station_step_free(c) for c in rows]
+
+    def segment_run_times(self, end: date) -> list[SegmentBandRow]:
+        return [parse_segment_band(c) for c in self._run_station("segment_run_times", end)]
+
+    def countdown_drift(self, end: date) -> list[CountdownDriftRow]:
+        return [parse_countdown_drift(c) for c in self._run_station("countdown_drift", end)]
 
 
 def rows_by_line[

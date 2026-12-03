@@ -644,6 +644,7 @@ def index_document(
     division_months: Sequence[DivisionState] = (),
     seasons: Sequence[str] = (),
     station_ids: Sequence[str] | None = None,
+    journey_weeks: Sequence[date] | None = None,
 ) -> dict[str, Any]:
     """meta/index.json: the archived weeks, the latest week and the lines with history files.
 
@@ -705,6 +706,20 @@ def index_document(
                     "path_template": "stations/{naptan_id}.json",
                     "count": len(station_ids),
                     "naptan_ids": sorted(station_ids),
+                }
+            }
+        ),
+        **(
+            {}
+            if journey_weeks is None
+            else {
+                "journey": {
+                    "path_template": "journey/{iso_week}.json",
+                    "latest_week": iso_week_of(max(journey_weeks)) if journey_weeks else None,
+                    "weeks": [
+                        {"iso_week": iso_week_of(w), "path": f"journey/{iso_week_of(w)}.json"}
+                        for w in sorted(journey_weeks, reverse=True)
+                    ],
                 }
             }
         ),

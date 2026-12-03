@@ -1,5 +1,7 @@
--- Tagged `exploratory`, not `station`, so the daily prod build leaves it out.
-{{ config(materialized='table', tags=['exploratory']) }}
+-- Tagged `station`: prod builds it in the station step, whose failure never
+-- fails the line-level build. Read by rpt_segment_run_times_banded, which the
+-- journey file publishes (D72, pending).
+{{ config(materialized='table', tags=['station']) }}
 
 -- Station-to-station run times (D72): consecutive passes of one vehicle on
 -- one line and direction at stations that are next to each other in the
@@ -22,7 +24,10 @@
 -- one. Adjacency uses the latest route sequence, so history can change if
 -- TfL changes a route.
 --
--- Rebuilt in full; unbounded over the passes, so bound it before it moves to prod.
+-- Rebuilt in full over every pass. int_station_vehicle_passes is small (about
+-- 120 MB of Parquet in prod at the end of November 2026, growing about
+-- 250 MB a month), far under the workgroup's 10 GiB scan limit; bound it by
+-- date if that changes.
 
 with latest_fetches as (
     -- The latest fetch of each line and direction, as in dim_station.

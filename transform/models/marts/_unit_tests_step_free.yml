@@ -67,3 +67,40 @@ unit_tests:
         - {week_start: "2026-11-02", naptan_id: U, station_name: null, outage_hours_seen: 0, planned_hours_seen: 0, unplanned_hours_seen: 0, missing_hours_inside: 0, episodes: 0, episodes_started: 0, outage_weeks_last4: 0, repeat_offender: null}
         - {week_start: "2026-11-09", naptan_id: U, station_name: null, outage_hours_seen: 0, planned_hours_seen: 0, unplanned_hours_seen: 0, missing_hours_inside: 0, episodes: 0, episodes_started: 0, outage_weeks_last4: 0, repeat_offender: null}
         - {week_start: "2026-11-16", naptan_id: U, station_name: null, outage_hours_seen: 0.08333333333333333, planned_hours_seen: 0, unplanned_hours_seen: 0.08333333333333333, missing_hours_inside: 0, episodes: 1, episodes_started: 1, outage_weeks_last4: 1, repeat_offender: null}
+
+  - name: fct_station_step_free_weekly_status_and_never_good_when_unobserved
+    description: >
+      W47 (16 November 2026) observed 0.9 of its slots, W48 only 0.3; the
+      minimum share is 0.5. S1 in W47 has an outage seen: 2.5 hours, 1.0
+      planned, 1.5 unplanned, 0.25 missing inside, 2 episodes, 1 started:
+      outage_seen with those figures. S1 in W48 has a row with 0 hours, but
+      the week is under half observed: not_observed, every figure null, never
+      0. S2 in W47 has no step-free row and the week is observed: none_seen
+      with 0 hours and 0 episodes, repeat_offender null. S2 in W48 has 1.0
+      hour seen in a poorly observed week: still outage_seen, a lower bound.
+      S3 is a station in the disruption spine with no step-free row in a
+      well observed week: none_seen.
+    model: fct_station_step_free_weekly
+    overrides:
+      vars:
+        step_free_min_observed_share: 0.5
+    given:
+      - input: ref('fct_station_disruption_weekly')
+        rows:
+          - {week_start: "2026-11-16", iso_week: 2026-W47, naptan_id: S1, observed_share: 0.9}
+          - {week_start: "2026-11-16", iso_week: 2026-W47, naptan_id: S2, observed_share: 0.9}
+          - {week_start: "2026-11-16", iso_week: 2026-W47, naptan_id: S3, observed_share: 0.9}
+          - {week_start: "2026-11-23", iso_week: 2026-W48, naptan_id: S1, observed_share: 0.3}
+          - {week_start: "2026-11-23", iso_week: 2026-W48, naptan_id: S2, observed_share: 0.3}
+      - input: ref('rpt_step_free_weekly')
+        rows:
+          - {week_start: "2026-11-16", naptan_id: S1, outage_hours_seen: 2.5, planned_hours_seen: 1.0, unplanned_hours_seen: 1.5, missing_hours_inside: 0.25, episodes: 2, episodes_started: 1, repeat_offender: null}
+          - {week_start: "2026-11-23", naptan_id: S1, outage_hours_seen: 0.0, planned_hours_seen: 0.0, unplanned_hours_seen: 0.0, missing_hours_inside: 0.0, episodes: 0, episodes_started: 0, repeat_offender: null}
+          - {week_start: "2026-11-23", naptan_id: S2, outage_hours_seen: 1.0, planned_hours_seen: 0.0, unplanned_hours_seen: 1.0, missing_hours_inside: 0.0, episodes: 1, episodes_started: 1, repeat_offender: false}
+    expect:
+      rows:
+        - {week_start: "2026-11-16", iso_week: 2026-W47, naptan_id: S1, step_free_status: outage_seen, outage_hours_seen: 2.5, planned_hours_seen: 1.0, unplanned_hours_seen: 1.5, missing_hours_inside: 0.25, episodes: 2, episodes_started: 1, repeat_offender: null, observed_share: 0.9}
+        - {week_start: "2026-11-16", iso_week: 2026-W47, naptan_id: S2, step_free_status: none_seen, outage_hours_seen: 0.0, planned_hours_seen: 0.0, unplanned_hours_seen: 0.0, missing_hours_inside: 0.0, episodes: 0, episodes_started: 0, repeat_offender: null, observed_share: 0.9}
+        - {week_start: "2026-11-16", iso_week: 2026-W47, naptan_id: S3, step_free_status: none_seen, outage_hours_seen: 0.0, planned_hours_seen: 0.0, unplanned_hours_seen: 0.0, missing_hours_inside: 0.0, episodes: 0, episodes_started: 0, repeat_offender: null, observed_share: 0.9}
+        - {week_start: "2026-11-23", iso_week: 2026-W48, naptan_id: S1, step_free_status: not_observed, outage_hours_seen: null, planned_hours_seen: null, unplanned_hours_seen: null, missing_hours_inside: null, episodes: null, episodes_started: null, repeat_offender: null, observed_share: 0.3}
+        - {week_start: "2026-11-23", iso_week: 2026-W48, naptan_id: S2, step_free_status: outage_seen, outage_hours_seen: 1.0, planned_hours_seen: 0.0, unplanned_hours_seen: 1.0, missing_hours_inside: 0.0, episodes: 1, episodes_started: 1, repeat_offender: false, observed_share: 0.3}

@@ -21,7 +21,7 @@ The deadline is 72 hours after the item enters this inbox. Unless a section says
 
 ## Pending
 
-D1 and D67 to D75 are open.
+D1, D67, D68, D69, D70, D74 and D75 are open. D71, D72 and D73 were settled by the owner on 2026-12-02 as implemented and published behind their flags; their entries stay below with the detail.
 
 ### D67. A single-weekday timetable schedule applies on that weekday only
 
@@ -151,6 +151,7 @@ D1 and D67 to D75 are open.
 
 ### D71. Countdown drift: how a prediction is matched and scored
 
+- **Settled 2026-12-02 (owner):** option 1, as implemented, published per line and horizon in `journey/{iso_week}.json` once `JOURNEY_PUBLISH_ENABLED` is on. The caveat above goes wherever a figure appears.
 - **Entered:** 2026-11-20. **Deadline:** 2026-11-23 12:00 UTC (a reminder only). **Class:** `never-default` (a new metric's definition; nothing is published until it is settled). **Default:** none; recommended as implemented.
 - **Question:** does "2 min" on the board mean two minutes? New models `int_prediction_errors` and `rpt_prediction_accuracy` score TfL's countdown at 2, 5 and 10 minutes out, per line and London week. Methodology, section 3, "Countdown drift".
 - **The caveat, to be stated wherever a figure appears:** the "actual" arrival is inferred from the predictions themselves: TfL's last prediction before the train left the board, at about one-minute poll resolution (PLAN 7.2). This measures how far TfL's countdown drifts before the end. It is not checked against an independent clock. Countdowns under 2 minutes are too close to the prediction that sets the arrival time and are not scored.
@@ -168,9 +169,11 @@ D1 and D67 to D75 are open.
 - **Known biases:** only trains with an inferred arrival are scored. A train withdrawn or lost from the board more than 2 minutes out has no arrival, so it is in neither the matched share nor the errors. A train more than 30 minutes later than its countdown counts as unmatched. A prediction filed under Circle never matches an arrival filed under Hammersmith & City, or the other way round (D52), so read those two together.
 - **Median:** nearest-rank, the lower middle value for an even count. `fct_station_weekly_measured` takes the mean of the middle two; if this is published, the project may want one definition.
 - **Not published, not built in prod.** Both models carry the tag `exploratory`, which the daily prod build excludes; they are built on demand. Publishing would need a contract change (a `prediction_accuracy` block or file, a new flag defaulting off, a `schema_version` bump), described in the pull request.
+- **Publishing prepared, 2026-12-01 (still pending).** Both models are now tagged `station`, so prod builds them daily in the station step, whose failure never fails the line-level build. `rpt_prediction_accuracy` has an enforced contract and is published per line and horizon in `journey/{iso_week}.json` (`schema_version` 0.10.0) only when the repository variable `JOURNEY_PUBLISH_ENABLED` is `true`; it is off. A horizon below the minimum, or in a week with arrivals on fewer than 7 days (`partial_week`), is published as not measured with null errors. The file lists `D71` in `open_decisions`. Switching the flag on is the owner's call and should follow settling this item.
 
 ### D72. Segment run times: which lines, which pairs, and what a time means
 
+- **Settled 2026-12-02 (owner):** as implemented, with the publishing rules below: arrival to arrival with one dwell, at least 30 runs per band, Circle and Hammersmith & City withheld (D52), part weeks withheld, the Elizabeth line and Overground out. Published in `journey/{iso_week}.json` once `JOURNEY_PUBLISH_ENABLED` is on.
 - **Entered:** 2026-11-20. **Deadline:** 2026-11-23 18:00 UTC (a reminder only). **Class:** `never-default` (metric semantics; a published figure would follow). **Default:** none; the models are built but nothing is published.
 - **Context:** the every-station feed (M8) lets a vehicle id be followed from station to station, so the time between adjacent stations can be measured and the slowest and least predictable segments found per line (exploratory work toward v2).
 - **Implemented** (`int_segment_run_times`, `rpt_segment_run_times_weekly`, both tagged `exploratory`, not published):
@@ -184,9 +187,16 @@ D1 and D67 to D75 are open.
 - **Not checked:** skip-stop patterns (Metropolitan fast trains, Piccadilly past Turnham Green) against the route sequences; partial and current weeks are not flagged; adjacency is the latest route sequence applied to past weeks. The models are tagged `exploratory`, so the daily prod build does not run them.
 - **Open points:** whether a published run time should be arrival to departure (no dwell), which the boards cannot give; whether Circle and Hammersmith & City, whose boards misfile trains between Baker Street and Liverpool Street (D52), should be withheld here too; and whether "slowest" is worth publishing at all when it mostly ranks distance.
 - **Alternatives:** departure to arrival using the last sighting at each end; include the District with a flag; a minimum of 100 runs.
+- **Publishing prepared, 2026-12-01 (still pending).** `int_segment_run_times` is tagged `station` (built daily in prod's station step). A new model, `rpt_segment_run_times_banded`, splits runs by the time band of the departure pass (the `time_bands` seed) for the journey panel, and is published in `journey/{iso_week}.json` (`schema_version` 0.10.0) only when `JOURNEY_PUBLISH_ENABLED` is `true`; it is off. Choices made conservatively, to confirm:
+  - the Circle and Hammersmith & City are `withheld` (`shared_section_misfiled`), answering the open point above the way D52 does;
+  - a line-week whose runs cover fewer than 7 London days is `partial_week` (`segment_min_days_with_runs`), so W47, which started on 17 November, never reads as measured; a full week with one day of no service is also withheld, which is strict;
+  - a band needs `segment_min_runs` (30) runs in the week, the same minimum as a whole week; every segment ever run on the line gets a row per band of every week the line ran (`no_runs` when none), so nothing drops out silently;
+  - the published time is arrival to arrival with one dwell, as built; the Elizabeth line and Overground stay out (`vehicle_ids_not_followed`), so the journey panel still has no measured run time for them;
+  - `rpt_segment_run_times_weekly` (p10 and variability, "slowest segments") stays `exploratory` and unpublished.
 
 ### D73. Step-free outage hours are a lower bound, counted from sightings
 
+- **Settled 2026-12-02 (owner):** the lower-bound reading, as implemented. Four weeks of feed exist (4 to 29 November), so it is published in the station files once `STEP_FREE_PUBLISH_ENABLED` is on.
 - **Entered:** 2026-11-20. **Deadline:** 2026-11-23 18:00 UTC (a reminder only). **Class:** `never-default` (metric semantics; a publish is a separate, later step). **Default:** as implemented, unpublished.
 - **Context:** the stop disruption feed (every 5 minutes) lists only faults that exist at the poll. It has no clear time, so how long a lift was out cannot be read, only how long it was listed.
 - **Implemented** (`int_step_free_slots`, `int_step_free_outages`, `rpt_step_free_weekly`, tagged `station`, unpublished):
@@ -199,6 +209,7 @@ D1 and D67 to D75 are open.
 - **No denominator:** no collected data says which stations have step-free access, so the report says how often an outage was seen, not how often access was available. A station never listed is not known to have step-free access.
 - **Alternatives:** read the first sighting to the last as the outage's length (counts unpolled gaps as broken); end an episode at any gap (counts a missed poll as fixed); a TfL accessibility field for the denominator, which needs a new collector.
 - **Not published.** See the PR notes for a possible flag-gated document.
+- **Publishing prepared, 2026-12-01 (still pending).** `fct_station_step_free_weekly` gives every station and week a status, `outage_seen`, `none_seen` (nothing listed, at least half the week observed, `step_free_min_observed_share`) or `not_observed` (every figure null, never 0), with `rpt_step_free_weekly`'s hours. The station files carry it as `summary.step_free` and `step_free_history` (`schema_version` 0.10.0) only when `STEP_FREE_PUBLISH_ENABLED` is `true`; it is off. The recommendation above (wait for four weeks of feed) is met from W48: the feed started on 4 November. `fct_station_disruption_weekly.step_free_hours` still uses the old match and is unchanged, so with the flag on a station file carries both figures; the site is told to prefer the new one. Known limit: a week wholly inside an episode's unobserved gap has no sighting and reads `none_seen` when the network's share for the week is at least half.
 - **Recommendation:** accept the lower-bound reading and keep it unpublished until four weeks of feed exist.
 
 ### D74. Disruption causes are the cause TfL names first, not the root cause
@@ -934,4 +945,7 @@ These come from the M7 hardening work (`feat/collate-c-m7`). D62 was not used. T
 | 2026-11-15 | D56 to D61 League mechanics, ADR-015 (owner) | All accepted. D57 amended: a provisional month moves no one. D60: five 2027 strike rows added. |
 | 2026-11-15 | D63, D64 Open data licence and Iceberg maintenance (owner) | CC BY 4.0 for the published figures; `LICENSE` and `LICENSE-DATA` added. Maintenance as built. |
 | 2026-11-18 | D65, D66 Missing prediction directions and trains run without termini (owner) | Both accepted as implemented: a missing direction is filled from the same train (vehicle-id lines) or a one-way platform away from turnbacks, never for terminating trains or "Platform Unknown"; trains run is measured at core and branch stations only. Contract `schema_version` 0.8.0; W46 restated (Metropolitan trains run 67.5% to 76.7%, District 68.1% to 74.0%). |
+| 2026-12-02 | D71 Countdown drift (owner) | As implemented: nearest countdown within 30 s of 2, 5 and 10 minutes, 200 matched predictions to show, published in the journey file. |
+| 2026-12-02 | D72 Segment run times (owner) | As implemented: arrival to arrival with one dwell, 30 runs per band, Circle and Hammersmith & City and part weeks withheld, published in the journey file. |
+| 2026-12-02 | D73 Step-free outage hours (owner) | As implemented: a lower bound from sightings, `not_observed` weeks null, published in the station files. |
 | 2026-12-02 | D79 A timetable that drops weekdays keeps the earlier schedule for them (owner) | Carry forward: a weekday a timetable version leaves without a schedule takes the most recent earlier version's schedule for it, flagged `is_carried_forward`; with no earlier cover it stays a gap. Unblocks prod `transform-daily`, failing since 30 November. |
