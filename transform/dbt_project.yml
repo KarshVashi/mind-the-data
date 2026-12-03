@@ -123,8 +123,15 @@ vars:
   # dropped by the adjacency and direction rules), and a segment needs this many runs in a week to be reported.
   segment_max_run_seconds: 900
   segment_min_runs: 30
+  # rpt_segment_run_times_banded: a line-week whose runs cover fewer London
+  # days than this is not measured (partial_week), never a part-week figure.
+  segment_min_days_with_runs: 7
   # Lines whose vehicle ids are only partly reliable: reported, flagged.
   segment_partial_id_lines: ["metropolitan"]
+  # Step-free outages (D73): a week with less than this share of its
+  # 5-minute stop disruption slots observed is not counted as having no
+  # outage (repeat_offender, and none_seen in fct_station_step_free_weekly).
+  step_free_min_observed_share: 0.5
   # Weekly Iceberg maintenance (macros/iceberg_maintenance.sql, D64): OPTIMIZE
   # rewrites only partitions this many days back, which covers a week of
   # daily merges plus their lookback_days.

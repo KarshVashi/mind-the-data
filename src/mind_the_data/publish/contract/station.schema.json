@@ -218,6 +218,172 @@
           }
         }
       }
+    },
+    "step_free_history": {
+      "description": "Step-free outages per week, oldest first (D73, pending). Present only when step-free publishing is switched on.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "iso_week",
+          "week_start",
+          "status",
+          "outage_hours_seen",
+          "planned_hours_seen",
+          "unplanned_hours_seen",
+          "missing_hours_inside",
+          "episodes",
+          "episodes_started",
+          "repeat_offender",
+          "observed_share"
+        ],
+        "properties": {
+          "iso_week": {
+            "$ref": "league.schema.json#/$defs/iso_week"
+          },
+          "week_start": {
+            "$ref": "league.schema.json#/$defs/london_date"
+          },
+          "status": {
+            "description": "outage_seen: an outage was listed in at least one observed 5-minute slot (hours are a lower bound). none_seen: none listed, with at least step_free_min_observed_share (0.5) of the week observed; this does not say the station has step-free access. not_observed: too little of the week observed to say; every figure is null and must not be shown as working lifts.",
+            "enum": [
+              "outage_seen",
+              "none_seen",
+              "not_observed"
+            ]
+          },
+          "outage_hours_seen": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Hours a step-free outage was listed: a lower bound. Null when not_observed."
+          },
+          "planned_hours_seen": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "unplanned_hours_seen": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "missing_hours_inside": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Unobserved hours between sightings inside an outage, never counted as out or as fixed."
+          },
+          "episodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "episodes_started": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "repeat_offender": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Outages seen in at least 3 of the last 4 weeks; null before four weeks of feed, when unobserved weeks leave it open, and for a station never seen with an outage."
+          },
+          "observed_share": {
+            "$ref": "league.schema.json#/$defs/share"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "not_observed"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "outage_hours_seen": {
+                  "const": null
+                },
+                "planned_hours_seen": {
+                  "const": null
+                },
+                "unplanned_hours_seen": {
+                  "const": null
+                },
+                "missing_hours_inside": {
+                  "const": null
+                },
+                "episodes": {
+                  "const": null
+                },
+                "episodes_started": {
+                  "const": null
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "outage_hours_seen": {
+                  "type": "number"
+                },
+                "episodes": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "none_seen"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "outage_hours_seen": {
+                  "const": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "outage_seen"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "outage_hours_seen": {
+                  "exclusiveMinimum": 0
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   },
   "$defs": {
@@ -354,8 +520,173 @@
         },
         "disruption": {
           "$ref": "#/$defs/disruption_summary"
+        },
+        "step_free": {
+          "$ref": "#/$defs/step_free_summary"
         }
       }
+    },
+    "step_free_summary": {
+      "description": "Step-free outages in the export week (D73, pending), from the fixed classifier; prefer it to disruption.step_free_hours. Null when the feed has no row for the station. Present only when step-free publishing is switched on.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "outage_hours_seen",
+            "planned_hours_seen",
+            "unplanned_hours_seen",
+            "missing_hours_inside",
+            "episodes",
+            "episodes_started",
+            "repeat_offender",
+            "observed_share"
+          ],
+          "properties": {
+            "status": {
+              "description": "outage_seen: an outage was listed in at least one observed 5-minute slot (hours are a lower bound). none_seen: none listed, with at least step_free_min_observed_share (0.5) of the week observed; this does not say the station has step-free access. not_observed: too little of the week observed to say; every figure is null and must not be shown as working lifts.",
+              "enum": [
+                "outage_seen",
+                "none_seen",
+                "not_observed"
+              ]
+            },
+            "outage_hours_seen": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "description": "Hours a step-free outage was listed: a lower bound. Null when not_observed."
+            },
+            "planned_hours_seen": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unplanned_hours_seen": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "missing_hours_inside": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "description": "Unobserved hours between sightings inside an outage, never counted as out or as fixed."
+            },
+            "episodes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "episodes_started": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "repeat_offender": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Outages seen in at least 3 of the last 4 weeks; null before four weeks of feed, when unobserved weeks leave it open, and for a station never seen with an outage."
+            },
+            "observed_share": {
+              "$ref": "league.schema.json#/$defs/share"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "not_observed"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "outage_hours_seen": {
+                    "const": null
+                  },
+                  "planned_hours_seen": {
+                    "const": null
+                  },
+                  "unplanned_hours_seen": {
+                    "const": null
+                  },
+                  "missing_hours_inside": {
+                    "const": null
+                  },
+                  "episodes": {
+                    "const": null
+                  },
+                  "episodes_started": {
+                    "const": null
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "outage_hours_seen": {
+                    "type": "number"
+                  },
+                  "episodes": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "none_seen"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "outage_hours_seen": {
+                    "const": 0
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "outage_seen"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "outage_hours_seen": {
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
     }
   }
 }

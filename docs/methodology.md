@@ -316,7 +316,7 @@ From M8 the same method is applied at every station, not only the 50 measurement
 
 Station figures start provisional: one full week for a first snapshot, four for trends.
 
-#### Step-free access (D73, unpublished)
+#### Step-free access (D73, pending; published only behind a flag)
 
 How often a station was seen with step-free access out (a lift, ramp or step-free route), from the same feed.
 
@@ -326,8 +326,9 @@ How often a station was seen with step-free access out (a lift, ramp or step-fre
 - **A lower bound.** Hours seen start at the first poll that listed the outage and stop at the last, so they under-count by the unknown time before and after, and by every missed slot. An episode starting at the feed's first slot was already broken when collection began.
 - **Repeat offender.** True when 3 or more of the last 4 weeks had an outage seen. False only if 3 cannot be reached even if every week with fewer than half its slots observed had one; null otherwise, and until 4 weeks of feed exist.
 - **No denominator.** No collected data says which stations have step-free access (route sequences carry no accessibility fields), so this is how often an outage was seen, not availability. Both ids of an interchange (for example Willesden Junction 910G and 940G) carry the same notice, so totals by id count such a station twice.
+- **In the station files** (`fct_station_step_free_weekly`, only when `STEP_FREE_PUBLISH_ENABLED` is on): every station and week gets a status. `outage_seen`: an outage was listed in at least one observed slot, with the hours above. `none_seen`: none was listed and at least half the week's slots were observed (`step_free_min_observed_share`, the same share repeat offender uses). It does not say the station is step-free. `not_observed`: none was listed but under half the week was observed, so every figure is null rather than 0. An outage seen in a poorly observed week is still `outage_seen`, as a lower bound. Known limit: a week that falls wholly inside an episode's unobserved gap (no successful poll between two sightings that straddle it) has no sighting, so it reads `none_seen` if the network's share for the week is at least half; the gap's hours are counted in the next sighted week's `missing_hours_inside`.
 
-### Countdown drift (not published, D71 pending)
+### Countdown drift (D71 pending; published only behind a flag)
 
 Does "2 min" on the board mean two minutes? `int_prediction_errors` and `rpt_prediction_accuracy` score TfL's countdown at 2, 5 and 10 minutes out, per line and London week.
 
@@ -339,11 +340,12 @@ Does "2 min" on the board mean two minutes? `int_prediction_errors` and `rpt_pre
 - **Error.** Signed error is the actual time to arrival minus the countdown: positive means the train came later than the board said. Absolute error is its size.
 - **Weekly figures.** Arrivals eligible, the share with a matched prediction, the median and 90th percentile of absolute error, the median signed error, the share within 60 seconds, and how many real seconds a countdown minute lasted (60 × total actual ÷ total predicted). Percentiles are nearest-rank, so they are exact and can be checked by hand.
 - **Minimum.** A line-week-horizon is shown only with at least 200 matched predictions.
+- **Published** in `journey/{iso_week}.json` per line and horizon, only when `JOURNEY_PUBLISH_ENABLED` is on. A horizon under the minimum, or in a week whose arrivals cover fewer than 7 London days (`partial_week`: the collector's first week, a feed outage, a day the line did not run, or measured tables not rebuilt to the week's end), is `not_measured` and its error figures are null; the counts stay.
 - **Known biases.** Only trains with an inferred arrival are scored. A train that was withdrawn, reformed or vanished from the board more than 2 minutes out has no arrival, so it is in neither the matched share nor the errors: the figures say nothing about trains that never came. A train more than 30 minutes later than its countdown counts as unmatched. The Circle and Hammersmith & City boards file some trains under the other line (D52); a prediction filed under one line never matches an arrival filed under the other, so that arrival counts as unmatched. Read the two lines together.
 
-### Segment run times (exploratory, D72)
+### Segment run times (D72 pending; published only behind a flag)
 
-Not published. From the every-station feed, the time a train takes between two adjacent stations, so the slowest and least predictable stretches of each line can be found.
+From the every-station feed, the time a train takes between two adjacent stations, so the slowest and least predictable stretches of each line can be found.
 
 - **Lines.** Those that link by vehicle id (D27): Bakerloo, Central, Circle, Hammersmith & City, Jubilee, Metropolitan, Northern, Piccadilly and Victoria. The District (unstable ids), DLR (no ids), and the Elizabeth line, Overground and Tram (trip ids, not train ids) are left out for now. The Metropolitan's ids are only partly reliable, so its rows carry a flag.
 - **A run** is two consecutive passes of one vehicle at stations that are neighbours in the line's route sequence, in the same direction. A pair is dropped when it skips a station (a pass was missed), when the direction changes (a turnback), or when the passes are more than 15 minutes apart (a layover or a lost id).
@@ -351,6 +353,7 @@ Not published. From the every-station feed, the time a train takes between two a
 - **Times include one dwell.** A pass is the board's expected arrival at the last sighting, so a run holds a stop at one end, which end depending on how long the board keeps a train listed at the platform.
 - **Resolution is about a minute at each end.** The median of a few dozen runs is good to a few seconds, but p10, p90 and variability include the boards' timing noise, most on short segments, so read variability on long segments first.
 - **Slowest is mostly distance.** Long outer segments top any list by median; variability on longer segments is the better sign of trouble.
+- **By time band, for journeys** (`rpt_segment_run_times_banded`, published in `journey/{iso_week}.json` only when `JOURNEY_PUBLISH_ENABLED` is on). Each run is put in the time band of its departure from the first station (London time, the same bands as the league's time weights: weekday early, AM peak, inter-peak, PM peak, evening, and weekend). Per week, line, direction, segment and band: runs, the nearest-rank median and 90th percentile, and `paired_share`. A band needs 30 runs (`segment_min_runs`); below that it is `not_measured` (`too_few_runs`), and with none `no_runs`, with null times. A line-week whose runs cover fewer than 7 London days (`segment_min_days_with_runs`) is `partial_week` throughout, so the first every-station week (W47, from 17 November) is never published as measured. Every segment ever run on the line gets a row for every band of every week the line ran, so no segment disappears silently. The Circle and Hammersmith & City are `withheld` (`shared_section_misfiled`, as D52 withholds their measured view): a train filed under the other line is followed onto its stations. Lines not followed by vehicle id are listed with `vehicle_ids_not_followed`. These are run times, not journey times: there is no wait, interchange or walking time in them.
 
 ### Board dropouts (exploratory, not published)
 
@@ -381,6 +384,8 @@ Every Monday the latest complete week is exported as JSON and two share card ima
 - `season/{season}.json`: the season table to date (D58);
 - `meta/methodology.json`: the weights, thresholds and open decisions actually used, from the same seeds as the build, plus the industrial action list with sources and the sensitivity analysis;
 - `meta/index.json`: every published week, month, season and line file;
+- `stations/index.json` and `stations/{naptan_id}.json` (behind `STATIONS_PUBLISH_ENABLED`): station views, with step-free outages behind `STEP_FREE_PUBLISH_ENABLED` (D73);
+- `journey/{iso_week}.json` (behind `JOURNEY_PUBLISH_ENABLED`): segment run times by time band (D72) and countdown drift (D71) per line;
 - `cards/{iso_week}.png`: 1200×675 and 1080×1350 share cards.
 
 Every file carries `schema_version`, `generated_at`, `data_window`, `completeness` and `git_sha`, so any number can be traced to the code that made it. Each run rewrites every past week from the current marts, so the archive always shows the current methodology (D39).
@@ -457,9 +462,9 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D68 | The Honesty Gap counts an hour only when two stations agree | measured (pending) |
 | D69 | Planned works under a suspension or delay code are engineering works; overruns count | declared (pending) |
 | D70 | Station views withhold their measured figures at an end of the line | stations (pending) |
-| D71 | Countdown drift: matching, horizons, minimum count | measured, not published (pending) |
-| D72 | Segment run times: which lines, which pairs, and what a time means | measured, not published (pending) |
-| D73 | Step-free outage hours are a lower bound, counted from sightings | station views (pending, unpublished) |
+| D71 | Countdown drift: matching, horizons, minimum count | measured, journey file behind a flag (pending) |
+| D72 | Segment run times: which lines, which pairs, and what a time means | measured, journey file behind a flag (pending) |
+| D73 | Step-free outage hours are a lower bound, counted from sightings | station views, behind a flag (pending) |
 | D74 | Disruption causes as TfL names them, not root causes (not published) | declared (pending) |
 | D75 | Board dropouts: a train seen either side of a station but not at it | station views, not published (pending) |
 | D79 | A timetable that drops weekdays keeps the earlier schedule for them | measured, stations (decided) |

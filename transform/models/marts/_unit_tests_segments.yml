@@ -70,3 +70,159 @@ unit_tests:
       rows:
         - {iso_week: "2026-W47", line_id: victoria, direction: outbound, from_naptan_id: A, to_naptan_id: B, from_station_name: Alpha, to_station_name: Bravo, runs: 10, days_with_runs: 2, p10_seconds: 100, p50_seconds: 140, p90_seconds: 180, variability_seconds: 40, paired_share: 0.5, is_partial_id_line: false}
         - {iso_week: "2026-W47", line_id: metropolitan, direction: outbound, from_naptan_id: X, to_naptan_id: Y, from_station_name: Xray, to_station_name: Yankee, runs: 5, days_with_runs: 1, p10_seconds: 60, p50_seconds: 60, p90_seconds: 300, variability_seconds: 240, paired_share: 1.0, is_partial_id_line: true}
+
+  - name: rpt_segment_run_times_banded_bands_spine_and_status
+    description: >
+      Weeks of Monday 16 November (W47) and Monday 23 November 2026 (W48),
+      GMT, so London time is UTC. Bands given: weekday am_peak 07:00 to
+      10:00, weekday inter_peak 10:00 to 16:00, weekend all day. Minimum 3
+      runs, and runs on at least 2 London days of the line's week.
+      Victoria outbound A to B, W47: four runs on Tuesday 17 November at
+      08:00, 08:10, 08:20 and 08:30 of 120, 100, 140 and 130 s, all
+      am_peak. Sorted 100, 120, 130, 140: p50 is rank ceil(0.5 x 4) = 2,
+      120 s; p90 is rank ceil(3.6) = 4, 140 s. Eight passes at A in that
+      band, so paired_share 4 / 8 = 0.5. One run at 12:00 (150 s),
+      inter_peak: 1 run, too few, no times; two passes at A then, 1 / 2 =
+      0.5. No weekend run: 0 runs, no_runs, no passes, so paired_share null.
+      Victoria outbound B to C, W47: one run at 09:59:30 (minute 599, still
+      am_peak), one at 10:00:00 (minute 600, inter_peak) and one on Saturday
+      21 November at 23:30 (weekend): one each, too few. No pass at B.
+      Circle outbound X to Y, W47: three runs at 08:00, 08:05 and 08:10 of
+      60 s, enough runs, but the Circle is in measured_view_withheld_lines:
+      withheld, shared_section_misfiled, no times, and the same for its
+      bands with no run.
+      The Victoria's W47 runs fall on Tuesday and Saturday, 2 days.
+      Metropolitan outbound M to N, W47: three am_peak runs, enough, but all
+      on Tuesday: 1 day, so every band is partial_week with no times (a
+      part-collected week never reads as measured); flagged partial-id.
+      W48: one Victoria A to B run on Monday 23 November at 08:00 (110 s);
+      one pass at A then, 1 / 1 = 1.0. The Victoria has a run in W48, so both
+      its segments get W48 rows, but on 1 day only: every W48 row is
+      partial_week. The Circle and the Metropolitan have no W48 run, so no
+      W48 rows.
+    model: rpt_segment_run_times_banded
+    overrides:
+      vars:
+        segment_min_runs: 3
+        segment_min_days_with_runs: 2
+        measured_view_withheld_lines: ["circle"]
+        segment_partial_id_lines: ["metropolitan"]
+    given:
+      - input: ref('day_types')
+        rows:
+          - {iso_day_of_week: 1, day_class: weekday}
+          - {iso_day_of_week: 2, day_class: weekday}
+          - {iso_day_of_week: 3, day_class: weekday}
+          - {iso_day_of_week: 4, day_class: weekday}
+          - {iso_day_of_week: 5, day_class: weekday}
+          - {iso_day_of_week: 6, day_class: weekend}
+          - {iso_day_of_week: 7, day_class: weekend}
+      - input: ref('time_bands')
+        rows:
+          - {day_class: weekday, time_band: am_peak, band_start_minute: 420, band_end_minute: 600}
+          - {day_class: weekday, time_band: inter_peak, band_start_minute: 600, band_end_minute: 960}
+          - {day_class: weekend, time_band: weekend, band_start_minute: 0, band_end_minute: 1440}
+      - input: ref('int_segment_run_times')
+        format: sql
+        rows: |
+          select
+              line_id, direction, from_naptan_id, to_naptan_id,
+              cast(run_seconds as bigint) as run_seconds,
+              cast(from_pass_time as timestamp) as from_pass_time
+          from (
+              values
+                  ('victoria', 'outbound', 'A', 'B', 120, '2026-11-17 08:00:00'),
+                  ('victoria', 'outbound', 'A', 'B', 100, '2026-11-17 08:10:00'),
+                  ('victoria', 'outbound', 'A', 'B', 140, '2026-11-17 08:20:00'),
+                  ('victoria', 'outbound', 'A', 'B', 130, '2026-11-17 08:30:00'),
+                  ('victoria', 'outbound', 'A', 'B', 150, '2026-11-17 12:00:00'),
+                  ('victoria', 'outbound', 'B', 'C', 90, '2026-11-17 09:59:30'),
+                  ('victoria', 'outbound', 'B', 'C', 95, '2026-11-17 10:00:00'),
+                  ('victoria', 'outbound', 'B', 'C', 85, '2026-11-21 23:30:00'),
+                  ('circle', 'outbound', 'X', 'Y', 60, '2026-11-17 08:00:00'),
+                  ('circle', 'outbound', 'X', 'Y', 60, '2026-11-17 08:05:00'),
+                  ('circle', 'outbound', 'X', 'Y', 60, '2026-11-17 08:10:00'),
+                  ('metropolitan', 'outbound', 'M', 'N', 60, '2026-11-17 08:00:00'),
+                  ('metropolitan', 'outbound', 'M', 'N', 70, '2026-11-17 08:05:00'),
+                  ('metropolitan', 'outbound', 'M', 'N', 80, '2026-11-17 08:10:00'),
+                  ('victoria', 'outbound', 'A', 'B', 110, '2026-11-23 08:00:00')
+          ) as t (line_id, direction, from_naptan_id, to_naptan_id, run_seconds, from_pass_time)
+      - input: ref('int_station_vehicle_passes')
+        format: sql
+        rows: |
+          select 'victoria' as line_id, 'outbound' as direction, 'A' as naptan_id,
+              timestamp '2026-11-17 08:00:00' as pass_time
+          from unnest(sequence(1, 8))
+          union all
+          select 'victoria', 'outbound', 'A', timestamp '2026-11-17 12:00:00'
+          from unnest(sequence(1, 2))
+          union all
+          select 'victoria', 'outbound', 'A', timestamp '2026-11-23 08:00:00'
+          union all
+          select 'victoria', 'inbound', 'A', timestamp '2026-11-17 08:00:00'
+    expect:
+      rows:
+        - {iso_week: "2026-W47", line_id: victoria, direction: outbound, from_naptan_id: A, to_naptan_id: B, time_band: am_peak, runs: 4, p50_seconds: 120, p90_seconds: 140, paired_share: 0.5, is_partial_id_line: false, measured_status: measured, measured_withheld_reason: null}
+        - {iso_week: "2026-W47", line_id: victoria, direction: outbound, from_naptan_id: A, to_naptan_id: B, time_band: inter_peak, runs: 1, p50_seconds: null, p90_seconds: null, paired_share: 0.5, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: too_few_runs}
+        - {iso_week: "2026-W47", line_id: victoria, direction: outbound, from_naptan_id: A, to_naptan_id: B, time_band: weekend, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: no_runs}
+        - {iso_week: "2026-W47", line_id: victoria, direction: outbound, from_naptan_id: B, to_naptan_id: C, time_band: am_peak, runs: 1, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: too_few_runs}
+        - {iso_week: "2026-W47", line_id: victoria, direction: outbound, from_naptan_id: B, to_naptan_id: C, time_band: inter_peak, runs: 1, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: too_few_runs}
+        - {iso_week: "2026-W47", line_id: victoria, direction: outbound, from_naptan_id: B, to_naptan_id: C, time_band: weekend, runs: 1, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: too_few_runs}
+        - {iso_week: "2026-W47", line_id: circle, direction: outbound, from_naptan_id: X, to_naptan_id: Y, time_band: am_peak, runs: 3, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: withheld, measured_withheld_reason: shared_section_misfiled}
+        - {iso_week: "2026-W47", line_id: circle, direction: outbound, from_naptan_id: X, to_naptan_id: Y, time_band: inter_peak, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: withheld, measured_withheld_reason: shared_section_misfiled}
+        - {iso_week: "2026-W47", line_id: circle, direction: outbound, from_naptan_id: X, to_naptan_id: Y, time_band: weekend, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: withheld, measured_withheld_reason: shared_section_misfiled}
+        - {iso_week: "2026-W47", line_id: metropolitan, direction: outbound, from_naptan_id: M, to_naptan_id: N, time_band: am_peak, runs: 3, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: true, measured_status: not_measured, measured_withheld_reason: partial_week}
+        - {iso_week: "2026-W47", line_id: metropolitan, direction: outbound, from_naptan_id: M, to_naptan_id: N, time_band: inter_peak, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: true, measured_status: not_measured, measured_withheld_reason: partial_week}
+        - {iso_week: "2026-W47", line_id: metropolitan, direction: outbound, from_naptan_id: M, to_naptan_id: N, time_band: weekend, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: true, measured_status: not_measured, measured_withheld_reason: partial_week}
+        - {iso_week: "2026-W48", line_id: victoria, direction: outbound, from_naptan_id: A, to_naptan_id: B, time_band: am_peak, runs: 1, p50_seconds: null, p90_seconds: null, paired_share: 1.0, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: partial_week}
+        - {iso_week: "2026-W48", line_id: victoria, direction: outbound, from_naptan_id: A, to_naptan_id: B, time_band: inter_peak, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: partial_week}
+        - {iso_week: "2026-W48", line_id: victoria, direction: outbound, from_naptan_id: A, to_naptan_id: B, time_band: weekend, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: partial_week}
+        - {iso_week: "2026-W48", line_id: victoria, direction: outbound, from_naptan_id: B, to_naptan_id: C, time_band: am_peak, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: partial_week}
+        - {iso_week: "2026-W48", line_id: victoria, direction: outbound, from_naptan_id: B, to_naptan_id: C, time_band: inter_peak, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: partial_week}
+        - {iso_week: "2026-W48", line_id: victoria, direction: outbound, from_naptan_id: B, to_naptan_id: C, time_band: weekend, runs: 0, p50_seconds: null, p90_seconds: null, paired_share: null, is_partial_id_line: false, measured_status: not_measured, measured_withheld_reason: partial_week}
+
+  - name: rpt_segment_run_times_banded_london_time_in_summer
+    description: >
+      British Summer Time (UTC+1) in October 2026. A run leaving A at
+      23:30 UTC on Sunday 18 October is 00:30 London on Monday 19 October:
+      the weekday early band of the week of 19 October (W43), not Sunday's
+      weekend band or the week before. A run at 06:30 UTC on Monday 19
+      October is 07:30 London: am_peak, not early. One run each, minimum 1
+      run and 1 day: both measured, each at its only value (110 and 130 s).
+    model: rpt_segment_run_times_banded
+    overrides:
+      vars:
+        segment_min_runs: 1
+        segment_min_days_with_runs: 1
+        measured_view_withheld_lines: ["circle"]
+        segment_partial_id_lines: ["metropolitan"]
+    given:
+      - input: ref('day_types')
+        rows:
+          - {iso_day_of_week: 1, day_class: weekday}
+          - {iso_day_of_week: 7, day_class: weekend}
+      - input: ref('time_bands')
+        rows:
+          - {day_class: weekday, time_band: early, band_start_minute: 0, band_end_minute: 420}
+          - {day_class: weekday, time_band: am_peak, band_start_minute: 420, band_end_minute: 600}
+          - {day_class: weekend, time_band: weekend, band_start_minute: 0, band_end_minute: 1440}
+      - input: ref('int_segment_run_times')
+        format: sql
+        rows: |
+          select
+              'victoria' as line_id, 'outbound' as direction, 'A' as from_naptan_id,
+              'B' as to_naptan_id, cast(110 as bigint) as run_seconds,
+              timestamp '2026-10-18 23:30:00' as from_pass_time
+          union all
+          select 'victoria', 'outbound', 'A', 'B', cast(130 as bigint),
+              timestamp '2026-10-19 06:30:00'
+      - input: ref('int_station_vehicle_passes')
+        format: sql
+        rows: |
+          select 'victoria' as line_id, 'outbound' as direction, 'Z' as naptan_id,
+              timestamp '2026-10-19 06:30:00' as pass_time
+    expect:
+      rows:
+        - {iso_week: "2026-W43", line_id: victoria, time_band: early, runs: 1, p50_seconds: 110, p90_seconds: 110, measured_status: measured}
+        - {iso_week: "2026-W43", line_id: victoria, time_band: am_peak, runs: 1, p50_seconds: 130, p90_seconds: 130, measured_status: measured}
+        - {iso_week: "2026-W43", line_id: victoria, time_band: weekend, runs: 0, p50_seconds: null, p90_seconds: null, measured_status: not_measured}

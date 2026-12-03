@@ -54,7 +54,8 @@ models:
   - name: rpt_segment_run_times_weekly
     description: >
       Run times between adjacent stations per London week, line, direction
-      and segment (D72, exploratory, not published): runs, p10, p50 and p90
+      and segment (D72, exploratory, not published; the journey file reads
+      rpt_segment_run_times_banded): runs, p10, p50 and p90
       in seconds (nearest rank), and variability as p90 minus p50. Segments
       with fewer than `segment_min_runs` runs in the week are left out.
       Times are arrival to arrival and include dwell. paired_share is the
@@ -108,6 +109,155 @@ models:
         description: Runs over the vehicle-id passes at the first station; null if none counted.
       - name: is_partial_id_line
         description: The line's vehicle ids are only partly reliable (`segment_partial_id_lines`).
+        data_tests: [not_null]
+
+  - name: rpt_segment_run_times_banded
+    description: >
+      Run times between adjacent stations per London week, line, direction,
+      segment and time band (D72, pending), read by the journey file
+      (journey/{iso_week}.json, behind JOURNEY_PUBLISH_ENABLED). A run is in
+      the time band of its departure pass at the first station. The spine is
+      every segment ever run on the line times every time band, for each week
+      the line has a run, so a segment and band with no run that week is a
+      row with 0 runs marked not measured (no_runs). measured_status is
+      withheld (shared_section_misfiled, D52) on lines in
+      `measured_view_withheld_lines`, not_measured (partial_week: the
+      line's runs cover fewer than `segment_min_days_with_runs` days of the
+      week; no_runs; too_few_runs: under `segment_min_runs`) or measured. p50 and p90 are nearest-rank
+      and only given when measured. Times are arrival to arrival with one
+      dwell, at about a minute's resolution at each end.
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: segment_band_week_key
+        data_type: varchar
+        description: Row key, a hash of (line_id, direction, from_naptan_id, to_naptan_id, week_start, time_band).
+        data_tests: [unique, not_null]
+      - name: week_start
+        data_type: date
+        description: Monday of the London week.
+        data_tests: [not_null]
+      - name: iso_week
+        data_type: varchar
+        description: "ISO week of week_start, 'YYYY-Www'."
+        data_tests: [not_null]
+      - name: line_id
+        data_type: varchar
+        description: TfL line id; only lines that link by vehicle id (seed_vehicle_id_lines).
+        data_tests: [not_null]
+      - name: direction
+        data_type: varchar
+        description: "`inbound` or `outbound`."
+        data_tests: [not_null]
+      - name: from_naptan_id
+        data_type: varchar
+        description: First station of the segment.
+        data_tests: [not_null]
+      - name: to_naptan_id
+        data_type: varchar
+        description: Next station in route order.
+        data_tests: [not_null]
+      - name: time_band
+        data_type: varchar
+        description: The time_bands seed's band of the departure pass (London time).
+        data_tests: [not_null]
+      - name: days_with_runs
+        data_type: bigint
+        description: London days of the week on which the line had any run; under `segment_min_days_with_runs` the week is partial_week.
+        data_tests: [not_null]
+      - name: runs
+        data_type: bigint
+        description: Runs in the week and band; 0 when none.
+        data_tests: [not_null]
+      - name: p50_seconds
+        data_type: bigint
+        description: Median run in seconds (nearest rank); null unless measured.
+      - name: p90_seconds
+        data_type: bigint
+        description: 90th percentile run in seconds (nearest rank); null unless measured.
+      - name: paired_share
+        data_type: double
+        description: Runs over the vehicle-id passes at the first station in the week, direction and band; null with no pass.
+      - name: is_partial_id_line
+        data_type: boolean
+        description: The line's vehicle ids are only partly reliable (`segment_partial_id_lines`).
+        data_tests: [not_null]
+      - name: measured_status
+        data_type: varchar
+        description: measured, not_measured or withheld.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [measured, not_measured, withheld]
+      - name: measured_withheld_reason
+        data_type: varchar
+        description: Why not measured (shared_section_misfiled, partial_week, no_runs, too_few_runs); null when measured.
+
+  - name: fct_station_step_free_weekly
+    description: >
+      Step-free outage hours per ISO week (London) and station for the station
+      files (D73, pending; behind STEP_FREE_PUBLISH_ENABLED). One row per row
+      of fct_station_disruption_weekly. step_free_status is outage_seen (an
+      outage listed in at least one observed slot; hours are a lower bound),
+      none_seen (none listed, with at least `step_free_min_observed_share`
+      of the week observed; this does not say the station has step-free
+      access) or not_observed (too little observed to say; every figure
+      null). repeat_offender comes from rpt_step_free_weekly and is null
+      for a station never seen with an outage.
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: station_step_free_weekly_key
+        data_type: varchar
+        description: Row key, a hash of (naptan_id, week_start).
+        data_tests: [unique, not_null]
+      - name: week_start
+        data_type: date
+        description: Monday of the London week.
+        data_tests: [not_null]
+      - name: iso_week
+        data_type: varchar
+        description: "ISO week of week_start, 'YYYY-Www'."
+        data_tests: [not_null]
+      - name: naptan_id
+        data_type: varchar
+        description: Station id, as in fct_station_disruption_weekly.
+        data_tests: [not_null]
+      - name: step_free_status
+        data_type: varchar
+        description: outage_seen, none_seen or not_observed.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [outage_seen, none_seen, not_observed]
+      - name: outage_hours_seen
+        data_type: double
+        description: Hours with a step-free outage listed (a lower bound); null when not_observed.
+      - name: planned_hours_seen
+        data_type: double
+        description: Of those, hours in which every listed outage was planned work; null when not_observed.
+      - name: unplanned_hours_seen
+        data_type: double
+        description: Of those, hours with an outage that was not planned work; null when not_observed.
+      - name: missing_hours_inside
+        data_type: double
+        description: Unobserved hours between sightings inside episodes, never in the hours seen; null when not_observed.
+      - name: episodes
+        data_type: integer
+        description: Episodes with a slot in the week; null when not_observed.
+      - name: episodes_started
+        data_type: integer
+        description: Episodes whose first slot is in the week; null when not_observed.
+      - name: repeat_offender
+        data_type: boolean
+        description: rpt_step_free_weekly's flag; null before four weeks of feed, when under-observed weeks leave it open, and for a station never seen with an outage.
+      - name: observed_share
+        data_type: double
+        description: Share of the week's 5-minute stop disruption slots observed.
         data_tests: [not_null]
 
   - name: dim_station
@@ -1489,43 +1639,62 @@ models:
       independent clock: the arrival time is inferred from TfL's own last
       prediction, at about one-minute poll resolution. Percentiles are
       nearest-rank. A row may be shown only with at least
-      `prediction_accuracy_min_matched` matched predictions. Not published.
+      `prediction_accuracy_min_matched` matched predictions. Read by the
+      journey file (journey/{iso_week}.json, behind JOURNEY_PUBLISH_ENABLED),
+      where a row not shown is published as not measured.
+    config:
+      contract:
+        enforced: true
     columns:
       - name: prediction_accuracy_key
+        data_type: varchar
         description: Row key, a hash of (week_start, line_id, horizon_minutes).
         data_tests: [unique, not_null]
       - name: week_start
+        data_type: date
         description: The Monday.
         data_tests: [not_null]
       - name: line_id
+        data_type: varchar
         description: TfL line id.
         data_tests: [not_null]
       - name: horizon_minutes
+        data_type: integer
         description: The countdown scored, in minutes.
         data_tests: [not_null]
       - name: days_with_arrivals
+        data_type: bigint
         description: London days of the week with at least one eligible arrival; under 7 for a partial week.
         data_tests: [not_null]
       - name: eligible_arrivals
+        data_type: bigint
         description: Inferred arrivals with a vehicle id and a direction at core and branch measurement stations.
         data_tests: [not_null]
       - name: matched_predictions
+        data_type: bigint
         description: Of those, arrivals with a prediction at this horizon.
         data_tests: [not_null]
       - name: matched_share
+        data_type: double
         description: matched_predictions / eligible_arrivals.
         data_tests: [not_null]
       - name: median_abs_error_seconds
+        data_type: double
         description: Nearest-rank median of the absolute error; null with no match.
       - name: p90_abs_error_seconds
+        data_type: double
         description: Nearest-rank 90th percentile of the absolute error.
       - name: median_signed_error_seconds
+        data_type: double
         description: Nearest-rank median of the signed error; negative means trains tend to come earlier than the countdown said.
       - name: within_60s_share
+        data_type: double
         description: Share of matched predictions within 60 seconds of the arrival.
       - name: countdown_minute_seconds
+        data_type: double
         description: Real seconds per countdown minute, 60 x the sum of actual over the sum of predicted seconds; over 60 means the countdown runs slow.
       - name: is_shown
+        data_type: boolean
         description: At least `prediction_accuracy_min_matched` matched predictions, so the row may be shown.
         data_tests: [not_null]
 
