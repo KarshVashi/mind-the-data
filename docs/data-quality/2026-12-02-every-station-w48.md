@@ -2,7 +2,7 @@
 
 Week: Monday 23 to Sunday 29 November 2026 (London is on GMT, so UTC and London dates match). Written 2026-12-02.
 
-**M8 acceptance is not met yet.** Two of its checks are measured here and pass. The station-level gate share and the `dry_run` station files are pending.
+Poll completeness and latency pass. The station-level gate result and the station files were added on 2026-12-03, after the W48 station publish; the M8 acceptance check is judged in `docs/PLAN.md`.
 
 ## Poll completeness and latency: measured
 
@@ -21,13 +21,34 @@ There are two more polls than minutes in the week. Every path has 10,082 request
 
 Method: a poll is one collector run (`poll_id`); a request is one row, one line's Arrivals call. A request succeeded when `http_status` is 200 to 299 and `error` is empty. Latency is `latency_ms` as the collector recorded it.
 
-## Station-level quality gate: PENDING
+## Station-level quality gate: measured
 
-The share of stations that pass the gate for W48 is not reported here. It needs the prod build of the station models after the daily-build fix (a failing `assert_measurement_station_weekdays_have_a_schedule` stopped `transform-daily` on 30 November and 1 December) and #66. Until then there is no number to quote, and none is implied.
+Read from the published W48 station files (`stations/*.json`, contract 0.10.0, generated 2026-12-03 01:32 UTC, git 44ee808), which carry the status of `fct_station_weekly_measured`. Prod Athena was not queried for this.
 
-## Dry-run station files: PENDING
+| Count | Result |
+| --- | --- |
+| Stations | 509 |
+| Measured (at least one line-direction measured) | 338 |
+| Withheld | 155 |
+| Not measured | 16 |
+| Line-direction rows, 2026-W48: measured | 694 |
+| Line-direction rows, 2026-W48: withheld | 368 |
+| Line-direction rows, 2026-W48: not measured | 125 |
 
-No `dry_run` publish has produced station files for every station, so the check "valid station files for every station, and stations without enough data say so" has not been run. Station files stay behind `STATIONS_PUBLISH_ENABLED`, which is not set. It depends on the same rebuild and on #66.
+The 493 line-direction rows that are not measured, by reason:
+
+| Reason | Rows |
+| --- | --- |
+| `line_not_measured` | 182 |
+| `shared_section_misfiled` | 128 |
+| `gate_failed` | 100 |
+| `terminus` | 58 |
+| `gate_not_judged` | 18 |
+| `too_few_measured_hours` | 7 |
+
+## Station files: published
+
+`STATIONS_PUBLISH_ENABLED` was switched on and W48 was published on 2026-12-03 at 01:44 UTC. The counts above are from those files. A separate `dry_run` publish was not made.
 
 ## Cost
 
@@ -35,6 +56,6 @@ November's total is 5.88 USD with VAT against the 6.50 USD budget; see [cost.md]
 
 ## What is left for acceptance
 
-1. Fix the daily build and rebuild prod; `make check` and `dbt build --target prod` green.
-2. Report the share of stations passing the gate for W48 here.
-3. Run `publish-weekly` with `dry_run=true` after #66 and check the station files.
+1. Fix the daily build and rebuild prod: done, W48 published on 2026-12-03.
+2. Gate share for W48: reported above.
+3. Station files: published for W48 with `STATIONS_PUBLISH_ENABLED` on.

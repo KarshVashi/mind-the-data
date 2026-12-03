@@ -274,7 +274,7 @@ Every westbound train at Baker Street, King's Cross and Liverpool Street is list
 
 ### The Honesty Gap
 
-An hour counts towards the Honesty Gap when all three hold (D68, pending):
+An hour counts towards the Honesty Gap when all three hold (D68, settled 3 December 2026):
 
 1. **Good Service for the whole hour.** The line's worst declared status was Good Service in every minute of the London hour, with no missing minute.
 2. **Long gaps at two or more stations, in the same direction.** At least two of the line's core and branch measurement stations (not termini), in the same direction, each had a gated hour (one that passed the quality gate) with a long gap ending in that hour.
@@ -459,7 +459,7 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D65 | A prediction with no direction takes one where the boards show it | measured (decided) |
 | D66 | Trains run measured at core and branch stations, not termini | measured, publishing (decided) |
 | D67 | A single-weekday timetable schedule applies on that weekday only | measured, stations (pending) |
-| D68 | The Honesty Gap counts an hour only when two stations agree | measured (pending) |
+| D68 | The Honesty Gap counts an hour only when two stations agree | measured |
 | D69 | Planned works under a suspension or delay code are engineering works; overruns count | declared (pending) |
 | D70 | Station views withhold their measured figures at an end of the line | stations (pending) |
 | D71 | Countdown drift: matching, horizons, minimum count | measured, journey file behind a flag (pending) |

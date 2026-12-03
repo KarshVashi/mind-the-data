@@ -21,7 +21,7 @@ The deadline is 72 hours after the item enters this inbox. Unless a section says
 
 ## Pending
 
-D1, D67, D68, D69, D70, D74 and D75 are open. D71, D72 and D73 were settled by the owner on 2026-12-02 as implemented and published behind their flags; their entries stay below with the detail.
+D1, D67, D69, D70, D74 and D75 are open. D68 was settled by the owner on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
 
 ### D67. A single-weekday timetable schedule applies on that weekday only
 
@@ -97,6 +97,7 @@ D1, D67, D68, D69, D70, D74 and D75 are open. D71, D72 and D73 were settled by t
 - **Published files:** `honesty_gap_hours` and `honesty_gap_share` keep their names and types. Their values fall and their meaning tightens. Every archived week is rewritten with them (D39). `good_service_measured_hours` does not change. Nothing on the card changes, since D54 keeps the Honesty Gap off it. The contract's field description is updated, and `measured` gains `honesty_gap_withheld_reason` (null, or `honesty_gap_not_corroborable` for the lines above), so this needs a `schema_version` bump. One number is kept, not two side by side: publishing a strict and a loose Honesty Gap together would let either be quoted.
 - **Remaining risk:** a train missing from every board still makes corroborated gaps (ADR-014, open item 2). On the District, two boards can each drop a different train in the same hour. Its figure should carry that caveat until the dropout test on 18 to 24 November is read.
 - **Recommendation:** accept as implemented.
+- **Settled 2026-12-03 (owner):** accepted as written. The rule stands as implemented: an hour counts only when two core or branch stations agree.
 
 ### D69. Planned works under a suspension or delay code are engineering works; overruns count
 
@@ -949,3 +950,4 @@ These come from the M7 hardening work (`feat/collate-c-m7`). D62 was not used. T
 | 2026-12-02 | D72 Segment run times (owner) | As implemented: arrival to arrival with one dwell, 30 runs per band, Circle and Hammersmith & City and part weeks withheld, published in the journey file. |
 | 2026-12-02 | D73 Step-free outage hours (owner) | As implemented: a lower bound from sightings, `not_observed` weeks null, published in the station files. |
 | 2026-12-02 | D79 A timetable that drops weekdays keeps the earlier schedule for them (owner) | Carry forward: a weekday a timetable version leaves without a schedule takes the most recent earlier version's schedule for it, flagged `is_carried_forward`; with no earlier cover it stays a gap. Unblocks prod `transform-daily`, failing since 30 November. |
+| 2026-12-03 | D68 Honesty Gap two-station rule (owner) | Accepted as written: an hour counts only when two core or branch stations in the same direction agree. `open_decisions` drops D68 once week 48 is republished. |
