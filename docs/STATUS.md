@@ -8,7 +8,7 @@ Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner 
 - Weekly publishing is live: H12 is done and `PUBLISH_ENABLED` is set. `publish-weekly` ran on schedule on 23 and 30 November and succeeded.
 - `OPEN_DATA_ENABLED` is not set, so no monthly open data has gone out. The first run (November) waits on that variable.
 - `STATIONS_PUBLISH_ENABLED` is set: W48 station files were published on 2026-12-03 at 01:44 UTC (509 stations, 338 measured).
-- **The daily build is failing.** `transform-daily` last built green on 2026-11-29. On 30 November and 1 December the dbt build failed on `assert_measurement_station_weekdays_have_a_schedule` (75 rows), and dbt skipped what depends on it. Check the latest run before relying on the published tables. A fix is in progress (timetable weekday carry-forward, new decision D79); it has no PR number yet.
+- **The daily build is green again.** `transform-daily` failed on 30 November and 1 December on `assert_measurement_station_weekdays_have_a_schedule`; the timetable weekday carry-forward (D79, #71) fixed it, and the prod rebuild on 3 December passed with no errors. Week 48 was republished on 3 December with measured figures, station, step-free and journey files.
 - November cost: 5.88 USD with VAT (4.90 before) against the 6.50 USD budget, above the plan's estimate. See [cost.md](cost.md).
 
 ## Milestones
