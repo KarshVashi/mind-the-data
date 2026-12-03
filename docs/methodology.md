@@ -274,7 +274,7 @@ Every westbound train at Baker Street, King's Cross and Liverpool Street is list
 
 ### The Honesty Gap
 
-An hour counts towards the Honesty Gap when all three hold (D68, pending):
+An hour counts towards the Honesty Gap when all three hold (D68, settled 3 December 2026):
 
 1. **Good Service for the whole hour.** The line's worst declared status was Good Service in every minute of the London hour, with no missing minute.
 2. **Long gaps at two or more stations, in the same direction.** At least two of the line's core and branch measurement stations (not termini), in the same direction, each had a gated hour (one that passed the quality gate) with a long gap ending in that hour.
@@ -316,7 +316,7 @@ From M8 the same method is applied at every station, not only the 50 measurement
 
 Station figures start provisional: one full week for a first snapshot, four for trends.
 
-#### Step-free access (D73, pending; published only behind a flag)
+#### Step-free access (D73, settled 2 December 2026)
 
 How often a station was seen with step-free access out (a lift, ramp or step-free route), from the same feed.
 
@@ -328,7 +328,7 @@ How often a station was seen with step-free access out (a lift, ramp or step-fre
 - **No denominator.** No collected data says which stations have step-free access (route sequences carry no accessibility fields), so this is how often an outage was seen, not availability. Both ids of an interchange (for example Willesden Junction 910G and 940G) carry the same notice, so totals by id count such a station twice.
 - **In the station files** (`fct_station_step_free_weekly`, only when `STEP_FREE_PUBLISH_ENABLED` is on): every station and week gets a status. `outage_seen`: an outage was listed in at least one observed slot, with the hours above. `none_seen`: none was listed and at least half the week's slots were observed (`step_free_min_observed_share`, the same share repeat offender uses). It does not say the station is step-free. `not_observed`: none was listed but under half the week was observed, so every figure is null rather than 0. An outage seen in a poorly observed week is still `outage_seen`, as a lower bound. Known limit: a week that falls wholly inside an episode's unobserved gap (no successful poll between two sightings that straddle it) has no sighting, so it reads `none_seen` if the network's share for the week is at least half; the gap's hours are counted in the next sighted week's `missing_hours_inside`.
 
-### Countdown drift (D71 pending; published only behind a flag)
+### Countdown drift (D71, settled 2 December 2026)
 
 Does "2 min" on the board mean two minutes? `int_prediction_errors` and `rpt_prediction_accuracy` score TfL's countdown at 2, 5 and 10 minutes out, per line and London week.
 
@@ -343,7 +343,7 @@ Does "2 min" on the board mean two minutes? `int_prediction_errors` and `rpt_pre
 - **Published** in `journey/{iso_week}.json` per line and horizon, only when `JOURNEY_PUBLISH_ENABLED` is on. A horizon under the minimum, or in a week whose arrivals cover fewer than 7 London days (`partial_week`: the collector's first week, a feed outage, a day the line did not run, or measured tables not rebuilt to the week's end), is `not_measured` and its error figures are null; the counts stay.
 - **Known biases.** Only trains with an inferred arrival are scored. A train that was withdrawn, reformed or vanished from the board more than 2 minutes out has no arrival, so it is in neither the matched share nor the errors: the figures say nothing about trains that never came. A train more than 30 minutes later than its countdown counts as unmatched. The Circle and Hammersmith & City boards file some trains under the other line (D52); a prediction filed under one line never matches an arrival filed under the other, so that arrival counts as unmatched. Read the two lines together.
 
-### Segment run times (D72 pending; published only behind a flag)
+### Segment run times (D72, settled 2 December 2026)
 
 From the every-station feed, the time a train takes between two adjacent stations, so the slowest and least predictable stretches of each line can be found.
 
@@ -459,12 +459,12 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D65 | A prediction with no direction takes one where the boards show it | measured (decided) |
 | D66 | Trains run measured at core and branch stations, not termini | measured, publishing (decided) |
 | D67 | A single-weekday timetable schedule applies on that weekday only | measured, stations (pending) |
-| D68 | The Honesty Gap counts an hour only when two stations agree | measured (pending) |
+| D68 | The Honesty Gap counts an hour only when two stations agree | measured |
 | D69 | Planned works under a suspension or delay code are engineering works; overruns count | declared (pending) |
 | D70 | Station views withhold their measured figures at an end of the line | stations (pending) |
-| D71 | Countdown drift: matching, horizons, minimum count | measured, journey file behind a flag (pending) |
-| D72 | Segment run times: which lines, which pairs, and what a time means | measured, journey file behind a flag (pending) |
-| D73 | Step-free outage hours are a lower bound, counted from sightings | station views, behind a flag (pending) |
+| D71 | Countdown drift: matching, horizons, minimum count | measured, journey file (settled 2026-12-02) |
+| D72 | Segment run times: which lines, which pairs, and what a time means | measured, journey file (settled 2026-12-02) |
+| D73 | Step-free outage hours are a lower bound, counted from sightings | station views (settled 2026-12-02) |
 | D74 | Disruption causes as TfL names them, not root causes (not published) | declared (pending) |
 | D75 | Board dropouts: a train seen either side of a station but not at it | station views, not published (pending) |
 | D79 | A timetable that drops weekdays keeps the earlier schedule for them | measured, stations (decided) |

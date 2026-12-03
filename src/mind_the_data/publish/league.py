@@ -87,10 +87,11 @@ HONESTY_GAP_NOT_CORROBORABLE = "honesty_gap_not_corroborable"
 WITHHELD_NOT_REBUILT = "measured_not_rebuilt"
 
 # Open owner decisions that change published numbers or flags (docs/DECISIONS.md).
-# D68 (the corroborated Honesty Gap) and D69 (planned works under delay codes)
-# are pending; the files publish under them, labelled, until the owner settles
-# them (D36). D67 and D70 move nothing that is published today.
-OPEN_METRIC_DECISIONS: tuple[str, ...] = ("D68", "D69")
+# D69 (planned works under delay codes) is pending; the files publish under
+# it, labelled, until the owner settles it (D36). D68 (the corroborated
+# Honesty Gap) was settled on 2026-12-03. D67 and D70 move nothing that is
+# published today.
+OPEN_METRIC_DECISIONS: tuple[str, ...] = ("D69",)
 
 # Owner decisions behind the published numbers that have been settled, listed
 # in meta/methodology.json.
