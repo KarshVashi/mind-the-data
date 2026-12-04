@@ -23,11 +23,13 @@
 -- either side of it, one straight after the other, and no pattern on the
 -- line calls at it. Its passes are left out and the stations either side
 -- are adjacent, so the run is Wembley Park to Finchley Road. A station some
--- trains call at (the Piccadilly at Turnham Green) stays a stop.
+-- trains call at (the Piccadilly at Turnham Green) stays a stop. Only a
+-- single run-through station is found: two in a row would need a pattern
+-- calling at stations three apart on the route, which is not looked for.
 --
 -- timetabled_run_seconds is the slowest run any TfL stopping pattern on the
 -- line gives between the two stations (whole minutes, as TfL publishes
--- them), null when no timetable has the pair. rpt_segment_run_times_banded
+-- them), null when no timetable has the pair or gives it 0 minutes. rpt_segment_run_times_banded
 -- uses it to withhold a band whose runs are not believable.
 --
 -- A pass is the expected arrival at the train's last sighting, so a run
@@ -102,7 +104,9 @@ timetabled_pairs as (
         line_id,
         from_naptan_id,
         to_naptan_id,
-        max(run_minutes) * 60 as timetabled_run_seconds
+        -- Whole minutes can put two calls at the same minute; a run of 0
+        -- would rule out every band, so the pair is left unchecked.
+        if(max(run_minutes) > 0, max(run_minutes) * 60) as timetabled_run_seconds
     from pattern_calls
     group by line_id, from_naptan_id, to_naptan_id
 ),

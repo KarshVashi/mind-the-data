@@ -212,7 +212,7 @@
                             ]
                           },
                           "reason": {
-                            "description": "Why the band is not measured; null when measured. implausible_run_time: the median run is more than 2.5 times the slowest timetabled run for the segment, which only a feed artefact explains (D72).",
+                            "description": "Why the band is not measured; null when measured. implausible_run_time: the median run is more than thresholds.segment_max_timetable_ratio times the slowest timetabled run for the segment, which only a feed artefact explains (D72).",
                             "enum": [
                               null,
                               "no_runs",
