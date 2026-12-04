@@ -16,7 +16,10 @@ unit_tests:
       B to A inbound, kept at 120 s. Vehicle 5 is on the District, which
       does not link by vehicle id: nothing. Vehicle 6 is seen at B 14:00:00
       and again at B 14:00:00 as a split visit, then at C 14:02:00: the
-      repeat is not a pair, and B to C is kept at 120 s.
+      repeat is not a pair, and B to C is kept at 120 s. The one timetable
+      pattern, from A, calls at B after 2 minutes and C after 4: A to B
+      and B to C are timetabled at 120 s; B to A inbound has no timetable,
+      so null.
     model: int_segment_run_times
     overrides:
       vars:
@@ -35,6 +38,10 @@ unit_tests:
           - {poll_id: i1, request_path: /Line/victoria/Route/Sequence/inbound, polled_at: "2026-11-09 02:00:00", line_id: victoria, direction: inbound, route_ordinal: 1, stop_sequence: 1, naptan_id: C, dt: "2026-11-09"}
           - {poll_id: i1, request_path: /Line/victoria/Route/Sequence/inbound, polled_at: "2026-11-09 02:00:00", line_id: victoria, direction: inbound, route_ordinal: 1, stop_sequence: 2, naptan_id: B, dt: "2026-11-09"}
           - {poll_id: i1, request_path: /Line/victoria/Route/Sequence/inbound, polled_at: "2026-11-09 02:00:00", line_id: victoria, direction: inbound, route_ordinal: 1, stop_sequence: 3, naptan_id: A, dt: "2026-11-09"}
+      - input: ref('stg_timetable_stop_intervals')
+        rows:
+          - {poll_id: t1, request_path: /Line/victoria/Timetable/A, line_id: victoria, departure_stop_id: A, route_ordinal: 1, interval_ordinal: 1, stop_ordinal: 1, stop_id: B, minutes_to_arrival: 2.0, dt: "2026-11-10"}
+          - {poll_id: t1, request_path: /Line/victoria/Timetable/A, line_id: victoria, departure_stop_id: A, route_ordinal: 1, interval_ordinal: 1, stop_ordinal: 2, stop_id: C, minutes_to_arrival: 4.0, dt: "2026-11-10"}
       - input: ref('int_station_vehicle_passes')
         rows:
           - {line_id: victoria, direction: outbound, vehicle_id: "1", naptan_id: A, pass_time: "2026-11-17 10:00:00"}
@@ -54,7 +61,64 @@ unit_tests:
           - {line_id: victoria, direction: outbound, vehicle_id: "6", naptan_id: C, pass_time: "2026-11-17 14:02:00"}
     expect:
       rows:
-        - {line_id: victoria, direction: outbound, vehicle_id: "1", from_naptan_id: A, to_naptan_id: B, run_seconds: 120, london_date: "2026-11-17"}
-        - {line_id: victoria, direction: outbound, vehicle_id: "1", from_naptan_id: B, to_naptan_id: C, run_seconds: 150, london_date: "2026-11-17"}
-        - {line_id: victoria, direction: inbound, vehicle_id: "4", from_naptan_id: B, to_naptan_id: A, run_seconds: 120, london_date: "2026-11-17"}
-        - {line_id: victoria, direction: outbound, vehicle_id: "6", from_naptan_id: B, to_naptan_id: C, run_seconds: 120, london_date: "2026-11-17"}
+        - {line_id: victoria, direction: outbound, vehicle_id: "1", from_naptan_id: A, to_naptan_id: B, run_seconds: 120, timetabled_run_seconds: 120, london_date: "2026-11-17"}
+        - {line_id: victoria, direction: outbound, vehicle_id: "1", from_naptan_id: B, to_naptan_id: C, run_seconds: 150, timetabled_run_seconds: 120, london_date: "2026-11-17"}
+        - {line_id: victoria, direction: inbound, vehicle_id: "4", from_naptan_id: B, to_naptan_id: A, run_seconds: 120, timetabled_run_seconds: null, london_date: "2026-11-17"}
+        - {line_id: victoria, direction: outbound, vehicle_id: "6", from_naptan_id: B, to_naptan_id: C, run_seconds: 120, timetabled_run_seconds: 120, london_date: "2026-11-17"}
+
+  - name: int_segment_run_times_run_through_station_is_not_a_stop
+    description: >
+      The Metropolitan's route runs W, X, F, Y outbound (GMT). TfL's
+      timetable from W has two patterns: one calls at F after 7 minutes,
+      then Y after 9; the other at F after 8 minutes, then Y after 10. No
+      pattern calls at X, and W and F are consecutive calls, so X is run
+      through: its passes are dropped and W to F is a segment, timetabled
+      at the slower 8 minutes, 480 s; F to Y at 120 s in both. Vehicle 1
+      passes W 10:00:00, X 10:05:30 (the boards list it as it runs
+      through) and F 10:07:20: one run W to F of 440 s (not W to X of 330
+      s and X to F of 110 s), then Y 10:09:20: F to Y, 120 s. On the
+      Jubilee, whose route runs W, X, F and whose timetable calls at X,
+      vehicle 2 passes W 11:00:00, X 11:02:00, F 11:04:00: X is a stop
+      there, so two runs of 120 s, timetabled 120 s each.
+    model: int_segment_run_times
+    overrides:
+      vars:
+        raw_start_date: "2026-11-01"
+        segment_max_run_seconds: 900
+    given:
+      - input: ref('seed_vehicle_id_lines')
+        rows:
+          - {line_id: metropolitan, link_by_vehicle_id: true}
+          - {line_id: jubilee, link_by_vehicle_id: true}
+      - input: ref('stg_route_sequence')
+        rows:
+          - {poll_id: m1, request_path: /Line/metropolitan/Route/Sequence/outbound, polled_at: "2026-11-09 02:00:00", line_id: metropolitan, direction: outbound, route_ordinal: 1, stop_sequence: 1, naptan_id: W, dt: "2026-11-09"}
+          - {poll_id: m1, request_path: /Line/metropolitan/Route/Sequence/outbound, polled_at: "2026-11-09 02:00:00", line_id: metropolitan, direction: outbound, route_ordinal: 1, stop_sequence: 2, naptan_id: X, dt: "2026-11-09"}
+          - {poll_id: m1, request_path: /Line/metropolitan/Route/Sequence/outbound, polled_at: "2026-11-09 02:00:00", line_id: metropolitan, direction: outbound, route_ordinal: 1, stop_sequence: 3, naptan_id: F, dt: "2026-11-09"}
+          - {poll_id: m1, request_path: /Line/metropolitan/Route/Sequence/outbound, polled_at: "2026-11-09 02:00:00", line_id: metropolitan, direction: outbound, route_ordinal: 1, stop_sequence: 4, naptan_id: Y, dt: "2026-11-09"}
+          - {poll_id: j1, request_path: /Line/jubilee/Route/Sequence/outbound, polled_at: "2026-11-09 02:00:00", line_id: jubilee, direction: outbound, route_ordinal: 1, stop_sequence: 1, naptan_id: W, dt: "2026-11-09"}
+          - {poll_id: j1, request_path: /Line/jubilee/Route/Sequence/outbound, polled_at: "2026-11-09 02:00:00", line_id: jubilee, direction: outbound, route_ordinal: 1, stop_sequence: 2, naptan_id: X, dt: "2026-11-09"}
+          - {poll_id: j1, request_path: /Line/jubilee/Route/Sequence/outbound, polled_at: "2026-11-09 02:00:00", line_id: jubilee, direction: outbound, route_ordinal: 1, stop_sequence: 3, naptan_id: F, dt: "2026-11-09"}
+      - input: ref('stg_timetable_stop_intervals')
+        rows:
+          - {poll_id: t1, request_path: /Line/metropolitan/Timetable/W, line_id: metropolitan, departure_stop_id: W, route_ordinal: 1, interval_ordinal: 1, stop_ordinal: 1, stop_id: F, minutes_to_arrival: 7.0, dt: "2026-11-10"}
+          - {poll_id: t1, request_path: /Line/metropolitan/Timetable/W, line_id: metropolitan, departure_stop_id: W, route_ordinal: 1, interval_ordinal: 1, stop_ordinal: 2, stop_id: Y, minutes_to_arrival: 9.0, dt: "2026-11-10"}
+          - {poll_id: t1, request_path: /Line/metropolitan/Timetable/W, line_id: metropolitan, departure_stop_id: W, route_ordinal: 1, interval_ordinal: 2, stop_ordinal: 1, stop_id: F, minutes_to_arrival: 8.0, dt: "2026-11-10"}
+          - {poll_id: t1, request_path: /Line/metropolitan/Timetable/W, line_id: metropolitan, departure_stop_id: W, route_ordinal: 1, interval_ordinal: 2, stop_ordinal: 2, stop_id: Y, minutes_to_arrival: 10.0, dt: "2026-11-10"}
+          - {poll_id: t2, request_path: /Line/jubilee/Timetable/W, line_id: jubilee, departure_stop_id: W, route_ordinal: 1, interval_ordinal: 1, stop_ordinal: 1, stop_id: X, minutes_to_arrival: 2.0, dt: "2026-11-10"}
+          - {poll_id: t2, request_path: /Line/jubilee/Timetable/W, line_id: jubilee, departure_stop_id: W, route_ordinal: 1, interval_ordinal: 1, stop_ordinal: 2, stop_id: F, minutes_to_arrival: 4.0, dt: "2026-11-10"}
+      - input: ref('int_station_vehicle_passes')
+        rows:
+          - {line_id: metropolitan, direction: outbound, vehicle_id: "1", naptan_id: W, pass_time: "2026-11-17 10:00:00"}
+          - {line_id: metropolitan, direction: outbound, vehicle_id: "1", naptan_id: X, pass_time: "2026-11-17 10:05:30"}
+          - {line_id: metropolitan, direction: outbound, vehicle_id: "1", naptan_id: F, pass_time: "2026-11-17 10:07:20"}
+          - {line_id: metropolitan, direction: outbound, vehicle_id: "1", naptan_id: Y, pass_time: "2026-11-17 10:09:20"}
+          - {line_id: jubilee, direction: outbound, vehicle_id: "2", naptan_id: W, pass_time: "2026-11-17 11:00:00"}
+          - {line_id: jubilee, direction: outbound, vehicle_id: "2", naptan_id: X, pass_time: "2026-11-17 11:02:00"}
+          - {line_id: jubilee, direction: outbound, vehicle_id: "2", naptan_id: F, pass_time: "2026-11-17 11:04:00"}
+    expect:
+      rows:
+        - {line_id: metropolitan, direction: outbound, vehicle_id: "1", from_naptan_id: W, to_naptan_id: F, run_seconds: 440, timetabled_run_seconds: 480, london_date: "2026-11-17"}
+        - {line_id: metropolitan, direction: outbound, vehicle_id: "1", from_naptan_id: F, to_naptan_id: Y, run_seconds: 120, timetabled_run_seconds: 120, london_date: "2026-11-17"}
+        - {line_id: jubilee, direction: outbound, vehicle_id: "2", from_naptan_id: W, to_naptan_id: X, run_seconds: 120, timetabled_run_seconds: 120, london_date: "2026-11-17"}
+        - {line_id: jubilee, direction: outbound, vehicle_id: "2", from_naptan_id: X, to_naptan_id: F, run_seconds: 120, timetabled_run_seconds: 120, london_date: "2026-11-17"}

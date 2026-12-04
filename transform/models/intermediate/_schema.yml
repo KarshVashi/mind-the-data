@@ -1125,8 +1125,10 @@ models:
       in the line's route sequence, from int_station_vehicle_passes, for the
       lines that link by vehicle id. Pairs that are not adjacent, change
       direction (turnbacks) or are over `segment_max_run_seconds` apart are
-      dropped. Arrival to arrival, so the run includes dwell; resolution is
-      the boards' (about a minute).
+      dropped. A station the line's TfL timetables only run through (the
+      Metropolitan at Willesden Green) is not a stop: its passes are left
+      out and the stations either side are adjacent. Arrival to arrival, so
+      the run includes dwell; resolution is the boards' (about a minute).
     columns:
       - name: segment_run_key
         description: Row key, a hash of (line_id, vehicle_id, from_naptan_id, to_naptan_id, from_pass_time).
@@ -1155,6 +1157,11 @@ models:
       - name: run_seconds
         description: Seconds from one pass to the next, above 0 and within `segment_max_run_seconds`.
         data_tests: [not_null]
+      - name: timetabled_run_seconds
+        description: >
+          The slowest run any TfL timetable stopping pattern on the line
+          gives between the two stations, in seconds (whole minutes, as TfL
+          publishes them); null when no timetable has the pair.
       - name: london_date
         description: London date of the first pass.
         data_tests: [not_null]
