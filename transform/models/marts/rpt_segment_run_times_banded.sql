@@ -22,6 +22,16 @@
 --     would describe part of a week.
 --   not_measured / no_runs: no run in the week and band.
 --   not_measured / too_few_runs: under `segment_min_runs` runs.
+--   not_measured / implausible_run_time: the band's median run is more
+--     than `segment_max_timetable_ratio` times the slowest run TfL's
+--     timetables give for the segment (D72, 2026-12-04). Two causes were
+--     found in week 48 of 2026, both in the feed, not on the track: on the
+--     Piccadilly between Alperton and Park Royal eastbound, the boards from
+--     Park Royal on list each train under the id of the train in front, so
+--     a pass pairs with the next train's (about 13 minutes); at Woodford,
+--     a Central train from Roding Valley that reverses for Hainault is
+--     listed inbound as it leaves, so its arrival at Roding Valley pairs
+--     with that departure. A segment with no timetable is not checked.
 --   measured: otherwise.
 -- Percentiles are given only when measured, and are nearest-rank on the
 -- exact values (always a run that happened), as in
@@ -39,6 +49,7 @@ with runs as (
         from_naptan_id,
         to_naptan_id,
         run_seconds,
+        timetabled_run_seconds,
         {{ london_local('from_pass_time') }} as from_london_ts
     from {{ ref('int_segment_run_times') }}
 ),
@@ -65,12 +76,14 @@ banded_runs as (
 ),
 
 segments_seen as (
-    select distinct
+    select
         line_id,
         direction,
         from_naptan_id,
-        to_naptan_id
+        to_naptan_id,
+        max(timetabled_run_seconds) as timetabled_run_seconds
     from runs
+    group by line_id, direction, from_naptan_id, to_naptan_id
 ),
 
 line_weeks as (
@@ -101,6 +114,7 @@ spine as (
         segments_seen.direction,
         segments_seen.from_naptan_id,
         segments_seen.to_naptan_id,
+        segments_seen.timetabled_run_seconds,
         all_bands.time_band
     from segments_seen
     inner join line_weeks
@@ -180,8 +194,11 @@ joined as (
         spine.to_naptan_id,
         spine.time_band,
         spine.days_with_runs,
+        spine.timetabled_run_seconds,
         coalesce(band_stats.runs, 0) as runs,
         band_stats.sorted_seconds,
+        element_at(band_stats.sorted_seconds, cast(ceil(0.5e0 * band_stats.runs) as integer))
+            as median_seconds,
         band_passes.pass_count,
         contains(
             array[
@@ -215,14 +232,22 @@ judged as (
         case
             when is_withheld_line then 'withheld'
             when days_with_runs < {{ var('segment_min_days_with_runs') }} then 'not_measured'
-            when runs >= {{ var('segment_min_runs') }} then 'measured'
-            else 'not_measured'
+            when runs < {{ var('segment_min_runs') }} then 'not_measured'
+            when
+                median_seconds
+                > {{ var('segment_max_timetable_ratio') }} * timetabled_run_seconds
+                then 'not_measured'
+            else 'measured'
         end as measured_status,
         case
             when is_withheld_line then 'shared_section_misfiled'
             when days_with_runs < {{ var('segment_min_days_with_runs') }} then 'partial_week'
             when runs = 0 then 'no_runs'
             when runs < {{ var('segment_min_runs') }} then 'too_few_runs'
+            when
+                median_seconds
+                > {{ var('segment_max_timetable_ratio') }} * timetabled_run_seconds
+                then 'implausible_run_time'
         end as measured_withheld_reason
     from joined
 )
@@ -243,10 +268,7 @@ select
     time_band,
     days_with_runs,
     cast(runs as bigint) as runs,
-    if(
-        measured_status = 'measured',
-        element_at(sorted_seconds, cast(ceil(0.5e0 * runs) as integer))
-    ) as p50_seconds,
+    if(measured_status = 'measured', median_seconds) as p50_seconds,
     if(
         measured_status = 'measured',
         element_at(sorted_seconds, cast(ceil(0.9e0 * runs) as integer))
@@ -260,6 +282,7 @@ select
         ],
         line_id
     ) as is_partial_id_line,
+    cast(timetabled_run_seconds as bigint) as timetabled_run_seconds,
     measured_status,
     measured_withheld_reason
 from judged

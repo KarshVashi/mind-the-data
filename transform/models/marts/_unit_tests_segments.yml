@@ -128,6 +128,7 @@ unit_tests:
           select
               line_id, direction, from_naptan_id, to_naptan_id,
               cast(run_seconds as bigint) as run_seconds,
+              cast(null as double) as timetabled_run_seconds,
               cast(from_pass_time as timestamp) as from_pass_time
           from (
               values
@@ -212,9 +213,10 @@ unit_tests:
           select
               'victoria' as line_id, 'outbound' as direction, 'A' as from_naptan_id,
               'B' as to_naptan_id, cast(110 as bigint) as run_seconds,
+              cast(null as double) as timetabled_run_seconds,
               timestamp '2026-10-18 23:30:00' as from_pass_time
           union all
-          select 'victoria', 'outbound', 'A', 'B', cast(130 as bigint),
+          select 'victoria', 'outbound', 'A', 'B', cast(130 as bigint), null,
               timestamp '2026-10-19 06:30:00'
       - input: ref('int_station_vehicle_passes')
         format: sql
@@ -226,3 +228,68 @@ unit_tests:
         - {iso_week: "2026-W43", line_id: victoria, time_band: early, runs: 1, p50_seconds: 110, p90_seconds: 110, measured_status: measured}
         - {iso_week: "2026-W43", line_id: victoria, time_band: am_peak, runs: 1, p50_seconds: 130, p90_seconds: 130, measured_status: measured}
         - {iso_week: "2026-W43", line_id: victoria, time_band: weekend, runs: 0, p50_seconds: null, p90_seconds: null, measured_status: not_measured}
+
+  - name: rpt_segment_run_times_banded_withholds_runs_the_timetable_rules_out
+    description: >
+      Week of Monday 23 November 2026 (W48), GMT. One band, weekday all
+      day; minimum 3 runs on 1 day; ratio 3. Piccadilly outbound P to Q is
+      timetabled at 180 s: four runs of 150, 700, 760 and 800 s (a pass
+      paired with the next train's). Sorted, p50 is rank ceil(0.5 x 4) =
+      2, 700 s, over 3 x 180 = 540 s: not_measured, implausible_run_time,
+      no times. Q to R, timetabled 180 s: three runs of 500, 540 and 560
+      s, p50 rank 2 = 540 s, not over 540: measured, p50 540, p90 rank
+      ceil(2.7) = 3, 560. R to S has no timetable: three runs of 900 s are
+      not checked, measured at 900. S to T, timetabled 60 s, has two runs
+      of 600 s: too_few_runs comes first.
+    model: rpt_segment_run_times_banded
+    overrides:
+      vars:
+        segment_min_runs: 3
+        segment_min_days_with_runs: 1
+        segment_max_timetable_ratio: 3
+        measured_view_withheld_lines: ["circle"]
+        segment_partial_id_lines: ["metropolitan"]
+    given:
+      - input: ref('day_types')
+        rows:
+          - {iso_day_of_week: 1, day_class: weekday}
+      - input: ref('time_bands')
+        rows:
+          - {day_class: weekday, time_band: all_day, band_start_minute: 0, band_end_minute: 1440}
+      - input: ref('int_segment_run_times')
+        format: sql
+        rows: |
+          select
+              line_id, direction, from_naptan_id, to_naptan_id,
+              cast(run_seconds as bigint) as run_seconds,
+              cast(timetabled_run_seconds as double) as timetabled_run_seconds,
+              cast(from_pass_time as timestamp) as from_pass_time
+          from (
+              values
+                  ('piccadilly', 'outbound', 'P', 'Q', 150, 180, '2026-11-23 08:00:00'),
+                  ('piccadilly', 'outbound', 'P', 'Q', 700, 180, '2026-11-23 08:10:00'),
+                  ('piccadilly', 'outbound', 'P', 'Q', 760, 180, '2026-11-23 08:20:00'),
+                  ('piccadilly', 'outbound', 'P', 'Q', 800, 180, '2026-11-23 08:30:00'),
+                  ('piccadilly', 'outbound', 'Q', 'R', 500, 180, '2026-11-23 09:00:00'),
+                  ('piccadilly', 'outbound', 'Q', 'R', 540, 180, '2026-11-23 09:10:00'),
+                  ('piccadilly', 'outbound', 'Q', 'R', 560, 180, '2026-11-23 09:20:00'),
+                  ('piccadilly', 'outbound', 'R', 'S', 900, null, '2026-11-23 10:00:00'),
+                  ('piccadilly', 'outbound', 'R', 'S', 900, null, '2026-11-23 10:10:00'),
+                  ('piccadilly', 'outbound', 'R', 'S', 900, null, '2026-11-23 10:20:00'),
+                  ('piccadilly', 'outbound', 'S', 'T', 600, 60, '2026-11-23 11:00:00'),
+                  ('piccadilly', 'outbound', 'S', 'T', 600, 60, '2026-11-23 11:10:00')
+          ) as t (
+              line_id, direction, from_naptan_id, to_naptan_id, run_seconds,
+              timetabled_run_seconds, from_pass_time
+          )
+      - input: ref('int_station_vehicle_passes')
+        format: sql
+        rows: |
+          select 'piccadilly' as line_id, 'outbound' as direction, 'Z' as naptan_id,
+              timestamp '2026-11-23 08:00:00' as pass_time
+    expect:
+      rows:
+        - {from_naptan_id: P, to_naptan_id: Q, runs: 4, p50_seconds: null, p90_seconds: null, timetabled_run_seconds: 180, measured_status: not_measured, measured_withheld_reason: implausible_run_time}
+        - {from_naptan_id: Q, to_naptan_id: R, runs: 3, p50_seconds: 540, p90_seconds: 560, timetabled_run_seconds: 180, measured_status: measured, measured_withheld_reason: null}
+        - {from_naptan_id: R, to_naptan_id: S, runs: 3, p50_seconds: 900, p90_seconds: 900, timetabled_run_seconds: null, measured_status: measured, measured_withheld_reason: null}
+        - {from_naptan_id: S, to_naptan_id: T, runs: 2, p50_seconds: null, p90_seconds: null, timetabled_run_seconds: 60, measured_status: not_measured, measured_withheld_reason: too_few_runs}
