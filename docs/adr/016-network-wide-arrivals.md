@@ -1,7 +1,7 @@
 # ADR-016: Collect arrivals for every station through the per-line endpoint
 
 Date: 2026-11-17
-Status: proposed (M8)
+Status: accepted (merged with M8 in #43 on 2026-11-17; the every-stop feed and the station views built on it are live)
 
 ## Context
 

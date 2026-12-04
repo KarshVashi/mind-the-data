@@ -306,6 +306,13 @@ How the journey panel can use it, replacing assumptions only where a figure is m
 - **Interchange.** Not measured anywhere: the 5-minute assumption stays and stays labelled.
 - **Elizabeth line and Overground.** No run times or drift (`vehicle_ids_not_followed`: their ids are trip ids, D72). Their station files do carry observed gaps (`median_gap_minutes`, `schedule_source: observed_only`), which can replace "half the headway" there.
 
+### Changed for run times (`schema_version` 0.11.0, additive, D72 amended)
+
+- **A new band reason, `implausible_run_time`** in `journey/{iso_week}.json` `lines[].run_times.segments[].bands[].reason`: the band's median run is more than `thresholds.segment_max_timetable_ratio` (2.5, new) times the slowest timetabled run for the segment, which only a fault in TfL's feed explains. Times are `null`, as for any band not measured; keep the timetable minutes for that leg. W48: Piccadilly Alperton to Park Royal eastbound (the boards east of Alperton list each train under the id of the one in front) and Central Roding Valley to Woodford (trains reversing at Woodford for Hainault are listed inbound as they leave).
+- **Stations trains run through are no longer segment ends.** The Metropolitan's Wembley Park to Willesden Green and Willesden Green to Finchley Road segments are gone; Wembley Park to Finchley Road outbound takes their place, as inbound already had it. A segment list is every segment ever run under the current rule, so the old pairs disappear from rebuilt weeks.
+- **`data_window.end`** is unchanged, but its description now says what it was: the last day of the window's last ISO week, which may not have ended yet (a `lines/{line_id}.json` written on Thursday 3 December ends on Sunday 6 December). It is the window's planned end, not the newest data. Read `data_through` (league, index) or each history week's `is_week_complete` (lines) for how far the data reaches.
+- No field is removed or renamed. Rebuilt weeks are rewritten on the next export.
+
 ### Station views at an end of a line (D70, station files only)
 
 Stations are judged per line. At a station that is the first or last stop of a line's routes (a terminus or the end of a branch), every row for that line is `measured_status: "withheld"` with `measured_withheld_reason: "terminus"`. In those rows:
