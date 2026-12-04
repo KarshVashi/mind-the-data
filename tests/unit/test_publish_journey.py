@@ -139,6 +139,7 @@ def test_time_bands_and_thresholds_come_from_the_seeds_and_vars() -> None:
         "segment_min_runs": 30,
         "segment_min_days_with_runs": 7,
         "segment_max_run_seconds": 900,
+        "segment_max_timetable_ratio": 2.5,
         "countdown_min_matched": 200,
     }
     assert doc["open_decisions"] == []
@@ -197,6 +198,13 @@ def test_journey_schema_ties_figures_to_status() -> None:
     weekend["reason"] = None
     with pytest.raises(ValidationError):
         validate(doc, "journey")
+    # D72: a band whose runs are far slower than the timetable is withheld.
+    weekend["reason"] = "implausible_run_time"
+    validate(doc, "journey")
+    weekend["p50_seconds"] = 780
+    with pytest.raises(ValidationError):
+        validate(doc, "journey")
+    weekend["p50_seconds"] = None
     weekend["reason"] = "too_few_runs"
     five = victoria["countdown_drift"]["horizons"][1]
     five["median_abs_error_seconds"] = 0

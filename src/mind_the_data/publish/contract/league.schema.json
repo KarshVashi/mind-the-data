@@ -106,7 +106,7 @@
     },
     "nullable_non_negative": {"type": ["number", "null"], "minimum": 0},
     "data_window": {
-      "description": "Inclusive London dates the numbers cover. iso_week is set when the window is exactly one ISO week.",
+      "description": "Inclusive London dates the file covers, in whole ISO weeks. end is the last day of the window's last week, which may not have ended when the file was written: it is the window's planned end, not the newest data. How far the data reaches is data_through where the file has it (league, index) or each history week's is_week_complete (lines). iso_week is set when the window is exactly one ISO week.",
       "type": "object",
       "additionalProperties": false,
       "required": [

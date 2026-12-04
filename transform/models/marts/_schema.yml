@@ -123,7 +123,10 @@ models:
       withheld (shared_section_misfiled, D52) on lines in
       `measured_view_withheld_lines`, not_measured (partial_week: the
       line's runs cover fewer than `segment_min_days_with_runs` days of the
-      week; no_runs; too_few_runs: under `segment_min_runs`) or measured. p50 and p90 are nearest-rank
+      week; no_runs; too_few_runs: under `segment_min_runs`;
+      implausible_run_time: the median run is over
+      `segment_max_timetable_ratio` times the slowest timetabled run) or
+      measured. p50 and p90 are nearest-rank
       and only given when measured. Times are arrival to arrival with one
       dwell, at about a minute's resolution at each end.
     config:
@@ -183,6 +186,12 @@ models:
         data_type: boolean
         description: The line's vehicle ids are only partly reliable (`segment_partial_id_lines`).
         data_tests: [not_null]
+      - name: timetabled_run_seconds
+        data_type: bigint
+        description: >
+          The slowest run TfL's timetables give for the segment, in seconds
+          (int_segment_run_times); null when no timetable has the pair, and
+          then the band is not checked for plausibility. Not published.
       - name: measured_status
         data_type: varchar
         description: measured, not_measured or withheld.
@@ -193,7 +202,11 @@ models:
                 values: [measured, not_measured, withheld]
       - name: measured_withheld_reason
         data_type: varchar
-        description: Why not measured (shared_section_misfiled, partial_week, no_runs, too_few_runs); null when measured.
+        description: Why not measured (shared_section_misfiled, partial_week, no_runs, too_few_runs, implausible_run_time); null when measured.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [shared_section_misfiled, partial_week, no_runs, too_few_runs, implausible_run_time]
 
   - name: fct_station_step_free_weekly
     description: >
