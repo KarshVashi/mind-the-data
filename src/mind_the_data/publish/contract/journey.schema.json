@@ -84,6 +84,7 @@
         "segment_min_runs",
         "segment_min_days_with_runs",
         "segment_max_run_seconds",
+        "segment_max_timetable_ratio",
         "countdown_min_matched"
       ],
       "properties": {
@@ -94,6 +95,11 @@
         "segment_max_run_seconds": {
           "type": "integer",
           "minimum": 1
+        },
+        "segment_max_timetable_ratio": {
+          "description": "A band whose median run is more than this many times the slowest timetabled run for the segment is not measured (implausible_run_time).",
+          "type": "number",
+          "exclusiveMinimum": 1
         },
         "countdown_min_matched": {
           "type": "integer",
@@ -206,13 +212,14 @@
                             ]
                           },
                           "reason": {
-                            "description": "Why the band is not measured; null when measured.",
+                            "description": "Why the band is not measured; null when measured. implausible_run_time: the median run is more than thresholds.segment_max_timetable_ratio times the slowest timetabled run for the segment, which only a feed artefact explains (D72).",
                             "enum": [
                               null,
                               "no_runs",
                               "too_few_runs",
                               "partial_week",
-                              "shared_section_misfiled"
+                              "shared_section_misfiled",
+                              "implausible_run_time"
                             ]
                           },
                           "runs": {

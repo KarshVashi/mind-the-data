@@ -207,6 +207,7 @@ def journey_document(
             "segment_min_runs": int(variables["segment_min_runs"]),
             "segment_min_days_with_runs": int(variables["segment_min_days_with_runs"]),
             "segment_max_run_seconds": int(variables["segment_max_run_seconds"]),
+            "segment_max_timetable_ratio": float(variables["segment_max_timetable_ratio"]),
             "countdown_min_matched": int(variables["prediction_accuracy_min_matched"]),
         },
         "lines": [

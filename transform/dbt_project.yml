@@ -123,6 +123,11 @@ vars:
   # dropped by the adjacency and direction rules), and a segment needs this many runs in a week to be reported.
   segment_max_run_seconds: 900
   segment_min_runs: 30
+  # rpt_segment_run_times_banded: a band whose median run is more than this
+  # many times the slowest timetabled run for the segment is not measured
+  # (implausible_run_time, D72). Week 48 of 2026: the two feed artefacts
+  # found read 3.0 to 3.5 times it; the highest other band 1.65.
+  segment_max_timetable_ratio: 2.5
   # rpt_segment_run_times_banded: a line-week whose runs cover fewer London
   # days than this is not measured (partial_week), never a part-week figure.
   segment_min_days_with_runs: 7
