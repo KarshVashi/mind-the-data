@@ -9,7 +9,16 @@ Each line is ranked two ways:
 
 The headline is the **Honesty Gap**: hours in which a line showed Good Service while the boards recorded a long gap between trains.
 
-**Live table:** `TODO: karshvashi.com/tube/ once the weekly publish is switched on`
+**Live table:** [karshvashi.com/tube/](https://karshvashi.com/tube/)
+
+## Engineering highlights
+
+- CI runs the pre-commit hygiene hooks and `make check` (ruff, mypy, tests, sqlfluff, dbt parse, terraform validate, tflint): [.github/workflows/ci.yml](.github/workflows/ci.yml), [Makefile](Makefile).
+- Over 600 test functions (605 counted) in [tests/](tests/), running on recorded fixtures with no calls to TfL or AWS; mypy runs in strict mode over `src` and `tests` ([pyproject.toml](pyproject.toml)).
+- Terraform modules for the CI roles assumed through GitHub OIDC and for the CloudWatch alarms: [infra/modules/ci_role/](infra/modules/ci_role/), [infra/modules/alarms/](infra/modules/alarms/).
+- dbt models with unit tests on hand-built inputs and singular data tests: [transform/models/marts/_unit_tests.yml](transform/models/marts/_unit_tests.yml), [transform/tests/](transform/tests/).
+- A quality-gate test at `error` severity stops the daily dbt build rather than publishing measured numbers from a bad inference: [transform/tests/assert_measured_hours_pass_the_gate.sql](transform/tests/assert_measured_hours_pass_the_gate.sql).
+- Scheduled workflows for the daily transform, the weekly publish and the daily and weekday-daytime ops checks: [transform-daily.yml](.github/workflows/transform-daily.yml), [publish-weekly.yml](.github/workflows/publish-weekly.yml), [ops-daily.yml](.github/workflows/ops-daily.yml), [ops-daytime.yml](.github/workflows/ops-daytime.yml).
 
 ## How it works
 
@@ -28,7 +37,7 @@ TfL API ──every minute──► Lambda poller ──► S3 raw (gzipped NDJS
 3. Every Monday a second job exports the latest complete week as schema-validated JSON, renders share cards in headless Chromium, uploads both to Cloudflare R2 and triggers a rebuild of the website.
 4. On the 2nd of each month the same job publishes the month as an open dataset: minute-level declared status and the daily and weekly facts, as Parquet, with a README and a checksummed manifest.
 
-It is designed to run for under £5 a month, unattended, with CloudWatch alarms and daily health checks. The first two weeks project to about 1.80 USD a month before VAT ([docs/cost.md](docs/cost.md)). Every Sunday the staging tables are compacted and vacuumed.
+It is designed to run for under £5 a month, unattended, with CloudWatch alarms and daily health checks. November, the first full month, cost 5.88 USD with VAT (4.90 before), above the plan's estimate ([docs/cost.md](docs/cost.md)). Every Sunday the staging tables are compacted and vacuumed.
 
 - [docs/architecture.md](docs/architecture.md): the components, data flow and security model.
 - [docs/methodology.md](docs/methodology.md): how every number is computed, and its known limits.
@@ -96,9 +105,9 @@ See [docs/STATUS.md](docs/STATUS.md) for detail.
 
 - **Collecting** every minute since 4 November 2026.
 - **Declared view** (Disruption Index): built and running daily in prod.
-- **Measured view** (Experienced Reliability, Honesty Gap): built, but its quality gate is at 65.6% of station-hours in band against a target of 80%, so it is not published yet.
-- **Publishing:** export, share cards, R2 upload and the weekly workflow are built, and the owner has agreed to publish with provisional labels (D36). Going live waits for the Cloudflare setup (runbook, H12).
-- **Operations:** weekly Iceberg maintenance, a full refresh through CI, and the monthly open dataset are built. The open data is licensed CC BY 4.0 (D63); it goes out once H12 is done and `OPEN_DATA_ENABLED` is set.
+- **Measured view** (Experienced Reliability, Honesty Gap): built, and its quality gate now passes under ADR-014 (87.1% of judged core-station Tube hours in band on 9 to 13 November against 80%). Week 48 was published with measured figures; Circle and Hammersmith & City are withheld (D52).
+- **Publishing:** export, share cards, R2 upload and the weekly workflow are built, and the owner has agreed to publish with provisional labels (D36). Weekly publishing is live at [karshvashi.com/tube/](https://karshvashi.com/tube/): the Cloudflare setup (runbook, H12) is done.
+- **Operations:** weekly Iceberg maintenance, a full refresh through CI, and the monthly open dataset are built. The open data is licensed CC BY 4.0 (D63); it goes out once `OPEN_DATA_ENABLED` is set (H12 is done).
 
 ## What's next
 
