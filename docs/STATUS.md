@@ -49,7 +49,7 @@ Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | (no number yet) | In progress | Daily build fix: timetable weekday carry-forward (D79) |
-| (no number yet) | Open | Review desk for disruption causes: decision record (ADR-021, proposed) and the accuracy method (D80). Go or no-go waits on the owner's first fetch and timing |
+| (no number yet) | In progress | Review desk for disruption causes: decision record (ADR-021, proposed) and the accuracy method (D80). Go or no-go waits on the owner's first fetch and timing |
 
 ## Blockers and pending
 
