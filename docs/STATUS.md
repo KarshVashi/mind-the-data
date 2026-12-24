@@ -49,7 +49,8 @@ Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | (no number yet) | In progress | Daily build fix: timetable weekday carry-forward (D79) |
-| This PR | Open | Review desk for the disruption-cause rules (D74, ADR-021), part 2 of 5: the Postgres schema and its tests. Local only; the pipeline does not use it |
+| #90 | Open | Review desk for the disruption-cause rules (D74, ADR-021), part 2 of 5: the Postgres schema and its tests. Local only; the pipeline does not use it |
+| This PR | Open | Review desk, part 3 of 5 (stacked on #90): load the texts, draw the D80 sample once, save the answers to `review/labels/disruption_causes.csv`. `make review-fetch` waits on the owner running it against prod |
 
 ## Blockers and pending
 
