@@ -30,7 +30,7 @@ class Pattern:
 
 
 def read_patterns(seed: Path = SEED) -> list[Pattern]:
-    with seed.open(newline="") as handle:
+    with seed.open(newline="", encoding="utf-8") as handle:
         return [
             Pattern(cause=row["cause"], pattern=row["pattern"], priority=int(row["priority"]))
             for row in csv.DictReader(handle)
@@ -42,9 +42,16 @@ def judge(seed: Path = SEED) -> str:
     return "rule@" + hashlib.sha256(seed.read_bytes()).hexdigest()[:12]
 
 
+# ASCII whitespace, as Java's \s is. Python's own \s and strip() would also
+# fold a no-break space, which the SQL may keep; the loader refuses a text
+# that this does not leave as it is.
+_WHITESPACE = " \t\n\x0b\f\r"
+_RUNS = re.compile(f"[{_WHITESPACE}]+")
+
+
 def normalise(reason: str | None) -> str:
     """The text as int_status_causes normalises it, without the space it adds at each end."""
-    return re.sub(r"\s+", " ", (reason or "").replace("|", " ")).strip().lower()
+    return _RUNS.sub(" ", (reason or "").replace("|", " ")).strip(_WHITESPACE).lower()
 
 
 def named_cause(reason: str | None, patterns: list[Pattern] | None = None) -> str:

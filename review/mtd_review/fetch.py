@@ -4,7 +4,10 @@
 
 The owner runs this: it reads prod through the dev workgroup, as
 scripts/post_snapshot.py does, and Athena's read-only check refuses anything
-but a single SELECT. The CSV goes to build/, which git ignores.
+but a single SELECT. The CSV goes to build/, which git ignores. first_seen
+and last_seen are London dates. The query reads every day there is, so if it
+ever passes the dev workgroup's scan limit it fails rather than returning
+part of the texts.
 """
 
 import argparse
@@ -16,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mind_the_data.ops.athena import QueryResult, run_query
+from mind_the_data.publish.export import DEFAULT_WORKGROUP
 from mtd_review.rule import REPO_ROOT
 
 if TYPE_CHECKING:
@@ -24,7 +28,7 @@ if TYPE_CHECKING:
 QUERY = REPO_ROOT / "review" / "reason_texts.sql"
 OUT = REPO_ROOT / "build" / "review" / "reason_texts.csv"
 COLUMNS = ("reason_text", "line_ids", "minutes", "first_seen", "last_seen")
-WORKGROUP = "mind-the-data-dev"
+WORKGROUP = DEFAULT_WORKGROUP
 DATABASE = "mind_the_data_dev"
 # November gave 179 texts in ten days; this leaves room for years of them.
 MAX_ROWS = 20_000

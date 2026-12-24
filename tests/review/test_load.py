@@ -185,7 +185,7 @@ def test_a_conflicting_saved_answer_leaves_the_old_data(review_conn: Conn, tmp_p
         writer.writeheader()
         writer.writerows(rows)
     rows_changed = [{**row, "minutes": "1"} for row in fixture_rows()]
-    with pytest.raises(psycopg.errors.UniqueViolation):
+    with pytest.raises(labels.LabelsConflict, match="decision_one_first_answer"):
         load.load(
             review_conn, texts=write_texts(tmp_path / "newer.csv", rows_changed), labels=saved
         )
@@ -199,6 +199,8 @@ def test_a_conflicting_saved_answer_leaves_the_old_data(review_conn: Conn, tmp_p
         ("reason_text", None, "repeated reason_text"),
         ("minutes", "many", "invalid literal"),
         ("first_seen", "4 November", "Invalid isoformat"),
+        ("reason_text", "minor delays  at bank.", "not normalised"),
+        ("reason_text", "Minor delays at bank.", "not normalised"),
     ],
 )
 def test_a_malformed_fetch_is_refused_before_the_database_is_touched(
@@ -223,3 +225,10 @@ def test_a_fetch_with_other_columns_is_refused(review_conn: Conn, tmp_path: Path
 def test_load_needs_autocommit(new_db: Callable[[], str]) -> None:
     with psycopg.connect(new_db()) as conn, pytest.raises(ValueError, match="autocommit"):
         load.load(conn, texts=TEXTS, labels=None)
+
+
+def test_the_fetch_normalises_text_as_the_model_does() -> None:
+    expression = "lower(trim(regexp_replace(replace(coalesce(reason, ''), '|', ' '), '\\s+', ' ')))"
+    model = Path(rule.REPO_ROOT, "transform/models/intermediate/int_status_causes.sql")
+    assert expression in fetch.QUERY.read_text()
+    assert expression in model.read_text()

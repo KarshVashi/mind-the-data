@@ -67,6 +67,10 @@ def read_texts(path: Path) -> list[Text]:
                 raise ValueError(f"{where}: {error}") from error
             if not text.reason_text:
                 raise ValueError(f"{where}: empty reason_text")
+            if rule.normalise(text.reason_text) != text.reason_text:
+                raise ValueError(
+                    f"{where}: reason_text is not normalised as int_status_causes does"
+                )
             if text.reason_text in seen:
                 raise ValueError(f"{where}: repeated reason_text")
             seen.add(text.reason_text)
@@ -166,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--labels", type=Path, default=saved_labels.LABELS)
     args = parser.parse_args(argv)
+    if not args.labels.exists():
+        print(f"no saved labels at {args.labels}; loading without them")
     if args.texts is not None and not args.texts.exists():
         parser.error(f"{args.texts} is missing: run make review-fetch, or set REVIEW_TEXTS=")
     with open_home() as conn:

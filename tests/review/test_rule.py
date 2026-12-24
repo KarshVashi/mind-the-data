@@ -27,5 +27,10 @@ def test_normalise_is_what_the_rule_sees() -> None:
     assert rule.normalise(None) == ""
 
 
+def test_normalise_folds_ascii_whitespace_only() -> None:
+    # As the SQL's \s: a no-break space is left for the rule to see.
+    assert rule.normalise(" a\t\x0b\f\r\nb\xa0c ") == "a b\xa0c"
+
+
 def test_the_extra_causes_are_not_in_the_seed() -> None:
     assert not {p.cause for p in rule.read_patterns()} & set(rule.EXTRA_CAUSES)
