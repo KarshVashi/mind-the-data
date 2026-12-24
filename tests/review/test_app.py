@@ -1,6 +1,7 @@
 """The review desk API on real Postgres: the queue, answers, history and the local-only guard."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import uuid
@@ -97,11 +98,40 @@ def test_the_sample_comes_in_md5_order_without_answered_texts(app: FastAPI) -> N
     keys = [item["reason_key"] for item in queue(app).json()["items"]]
     assert keys == sorted(key(text) for text in SAMPLED[1:])
     assert len(queue(app, limit=1).json()["items"]) == 1
-    # The second pass reads the same texts afresh.
-    assert len(queue(app, **{"pass": 2}).json()["items"]) == len(SAMPLED)
+    # The second pass offers only texts with a first answer, and never that answer.
+    second = queue(app, **{"pass": 2})
+    assert [item["reason_text"] for item in second.json()["items"]] == [FIRST]
+    assert set(second.json()["items"][0]) == {"reason_key", "reason_text", "line_ids", "minutes"}
+    assert "Signal failures" not in second.text
 
 
-def test_gaps_only_once_the_sample_is_finished_longest_first(app: FastAPI) -> None:
+def test_the_second_pass_is_d80s_first_30_in_its_own_md5_order(app: FastAPI, conn: Conn) -> None:
+    texts = [f"minor delays due to a signal failure at stop {n}" for n in range(40)]
+    for text in texts:
+        conn.execute(
+            "insert into reason (reason_text, line_ids, minutes, first_seen, last_seen,"
+            " sample_cause, sample_of) values (%s, 'bakerloo', 1, '2026-11-04', '2026-11-04',"
+            " 'Signal failures', 40)",
+            (text,),
+        )
+        conn.execute(
+            "insert into decision (decision_id, reason_key, pass, cause)"
+            " values (gen_random_uuid(), md5(%s), 1, 'Signal failures')",
+            (text,),
+        )
+    everything = SAMPLED + texts
+    for text in SAMPLED:
+        decide(app, text, "Signal failures")
+    # Worked out apart from the database.
+    order = sorted(everything, key=lambda t: hashlib.md5(("d80-2" + key(t)).encode()).hexdigest())
+    first_30 = order[:30]
+    answered = first_30[0]
+    assert decide(app, answered, "Signal failures", decision_pass=2).status_code == 201
+    items = queue(app, **{"pass": 2}).json()["items"]
+    assert [item["reason_text"] for item in items] == [t for t in first_30 if t != answered]
+
+
+def test_gaps_only_once_the_sample_is_finished_longest_first(app: FastAPI, conninfo: str) -> None:
     assert queue(app, set="gaps").status_code == 409
     for text in SAMPLED:
         assert decide(app, text, "Other named cause", note="checked").status_code == 201
@@ -109,6 +139,8 @@ def test_gaps_only_once_the_sample_is_finished_longest_first(app: FastAPI) -> No
     unsampled = [t for t, (c, s) in TEXTS.items() if c == "No cause given" and not s]
     assert [g["reason_text"] for g in gaps] == unsampled[::-1]
     assert queue(app, set="gaps", **{"pass": 2}).status_code == 422
+    rules_changed = desk.create_app(conninfo, judge="rule@notloadedyet")
+    assert queue(rules_changed, set="gaps").status_code == 409
 
 
 def test_answer_codes(app: FastAPI) -> None:
@@ -144,6 +176,8 @@ def test_replacing_an_answer(app: FastAPI) -> None:
         {"cause": "Leaves on the line"},
         {"cause": "Other named cause"},
         {"cause": "Other named cause", "note": "   "},
+        {"cause": "Other named cause", "note": ""},
+        {"note": "a hidden\u202eoverride"},
         {"note": "line one\nline two"},
         {"note": "a bell\x07"},
         {"decision_pass": 0},
@@ -168,6 +202,13 @@ def test_eight_first_answers_at_once_store_one(app: FastAPI) -> None:
     ]
     responses = asyncio.run(_send(app, [("POST", url, {"json": b}) for b in bodies]))
     assert sorted(r.status_code for r in responses) == [201] + [409] * 7
+
+
+def test_the_same_answer_sent_eight_times_at_once_is_one_answer(app: FastAPI) -> None:
+    url = f"/reasons/{key(FIRST)}/decisions"
+    body = {"decision_id": str(uuid.uuid4()), "decision_pass": 1, "cause": "Signal failures"}
+    responses = asyncio.run(_send(app, [("POST", url, {"json": body})] * 8))
+    assert sorted(r.status_code for r in responses) == [200] * 7 + [201]
 
 
 def test_eight_replacements_at_once_store_one(app: FastAPI) -> None:
@@ -213,9 +254,19 @@ def test_agreement_per_cause(app: FastAPI) -> None:
     assert call(app, "GET", "/agreement", params={"judge": "rule@unknown"}).status_code == 404
 
 
-def test_a_foreign_host_is_refused(app: FastAPI) -> None:
-    response = call(app, "GET", "/queue", headers={"Host": "desk.example.com"})
-    assert response.status_code == 400
+@pytest.mark.parametrize(
+    ("host", "status"),
+    [
+        ("127.0.0.1:8765", 200),
+        ("localhost:8765", 200),
+        ("desk.example.com", 400),
+        ("127.0.0.1.evil.example", 400),
+        ("localhost.", 400),
+        ("", 400),
+    ],
+)
+def test_only_a_local_host_is_served(app: FastAPI, host: str, status: int) -> None:
+    assert call(app, "GET", "/health", headers={"Host": host}).status_code == status
 
 
 def test_a_write_from_a_foreign_origin_is_refused(app: FastAPI) -> None:
@@ -252,8 +303,13 @@ def test_the_page(app: FastAPI) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert '"Signal failures"' in response.text
-    # Earlier answers are never fetched, so the second pass cannot show them.
-    assert PAGE.read_text().count("/reasons/") == PAGE.read_text().count("/decisions")
+    assert response.headers["x-frame-options"] == "DENY"
+    # The page asks only for the queue and sends answers; it never reads
+    # history, the rules' answers or agreement, so neither pass can show them.
+    page = PAGE.read_text()
+    assert page.count("fetch(") == 2
+    assert 'fetch("/queue?"' in page and "fetch(`/reasons/${current.reason_key}/decisions`" in page
+    assert "/agreement" not in page
 
 
 def test_the_server_binds_to_loopback_only() -> None:

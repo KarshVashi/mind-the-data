@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from mtd_review import db
 
 PAGE = Path(__file__).parent / "page.html"
+BANNED = frozenset({"Cc", "Cf", "Zl", "Zp"})
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
 # D80: the second pass reads the first 30 sampled texts in this order.
 SECOND_PASS = {"salt": "d80-2", "size": 30}
@@ -50,7 +51,8 @@ class NewDecision(BaseModel):
     @field_validator("note")
     @classmethod
     def no_control_characters(cls, note: str | None) -> str | None:
-        if note is not None and any(unicodedata.category(ch) == "Cc" for ch in note):
+        # Cf, Zl and Zp too: bidi overrides, zero-width and line separators.
+        if note is not None and any(unicodedata.category(ch) in BANNED for ch in note):
             raise ValueError("the note has control characters")
         return note
 
@@ -87,6 +89,19 @@ def _decision(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
+def _log_request(request: Request, status: int, started: float) -> None:
+    # The path holds at most a text's key; never the text or the note.
+    log.info(
+        "request",
+        extra={
+            "method": request.method,
+            "path": request.url.path,
+            "status": status,
+            "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+        },
+    )
+
+
 def _local_host(host: str) -> bool:
     return host.rsplit(":", 1)[0] in LOCAL_HOSTS if host else False
 
@@ -120,17 +135,15 @@ def create_app(conninfo: str, *, judge: str, docs: bool = False) -> FastAPI:
         ):
             response = JSONResponse({"detail": "writes only from this page"}, status_code=403)
         else:
-            response = await call_next(request)
-        # The path holds at most a text's key; never the text or the note.
-        log.info(
-            "request",
-            extra={
-                "method": request.method,
-                "path": request.url.path,
-                "status": response.status_code,
-                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-            },
-        )
+            try:
+                response = await call_next(request)
+            except Exception:
+                _log_request(request, 500, started)
+                raise
+        # Another site must not frame the page and click its buttons.
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        _log_request(request, response.status_code, started)
         return response
 
     @app.exception_handler(RequestValidationError)
@@ -166,11 +179,12 @@ def create_app(conninfo: str, *, judge: str, docs: bool = False) -> FastAPI:
             else:
                 if pass_ != 1:
                     raise HTTPException(422, "the second pass reads sampled texts only")
-                unfinished = conn.execute(UNFINISHED_SAMPLE).fetchone()
-                assert unfinished is not None
-                if unfinished[0]:
+                if _one(conn, UNFINISHED_SAMPLE, ())[0]:
                     # Being on the gaps list gives the rule's answer away.
                     raise HTTPException(409, "gaps come once the whole sample is answered")
+                if not conn.execute(HAS_JUDGE, (judge,)).fetchone():
+                    # Or an empty list would read as "no gaps left".
+                    raise HTTPException(409, f"no rule answers for {judge}: run make review-load")
                 rows = conn.execute(GAPS_QUEUE, {"judge": judge, "limit": limit}).fetchall()
         items = [
             {"reason_key": k, "reason_text": t, "line_ids": lines, "minutes": m}
@@ -230,7 +244,7 @@ def create_app(conninfo: str, *, judge: str, docs: bool = False) -> FastAPI:
         """Per cause the judge gave: sampled texts answered, and how many it got right."""
         chosen = judge_ or judge
         with connect() as conn:
-            if not conn.execute("select 1 from prediction where judge = %s", (chosen,)).fetchone():
+            if not conn.execute(HAS_JUDGE, (chosen,)).fetchone():
                 raise HTTPException(404, "unknown judge")
             rows = conn.execute(AGREEMENT, (chosen,)).fetchall()
         causes = [{"cause": c, "read": read, "agreed": agreed} for c, read, agreed in rows]
@@ -258,18 +272,33 @@ def _insert(conn: Conn, reason_key: str, new: NewDecision) -> tuple[Any, ...] | 
             (new.decision_id, reason_key, new.decision_pass, new.cause, new.note, new.supersedes),
         ).fetchone()
     except (errors.UniqueViolation, errors.ForeignKeyViolation, errors.CheckViolation) as refused:
+        # The same request sent twice at once: the second can pass the
+        # on-conflict check before the first commits, then trip another
+        # unique index. A stored row with this id makes it a replay.
+        if conn.execute(
+            "select 1 from decision where decision_id = %s", (new.decision_id,)
+        ).fetchone():
+            return None
+        # A text with an answer already gets 409 even if the cause is also
+        # unknown: the unique index is checked before the foreign key.
         status, message = REFUSALS.get(
             refused.diag.constraint_name or "", (409, "the database refused this answer")
         )
         raise HTTPException(status, message) from None
 
 
+def _one(conn: Conn, query: str, params: tuple[Any, ...]) -> tuple[Any, ...]:
+    row = conn.execute(query, params).fetchone()
+    if row is None:
+        raise RuntimeError("expected a row")
+    return row
+
+
 def _replayed(conn: Conn, reason_key: str, new: NewDecision) -> tuple[Any, ...]:
     """The stored answer with this id, if the request is the same; otherwise a 409."""
-    stored = conn.execute(
-        f"select {DECISION_COLUMNS} from decision where decision_id = %s", (new.decision_id,)
-    ).fetchone()
-    assert stored is not None
+    stored = _one(
+        conn, f"select {DECISION_COLUMNS} from decision where decision_id = %s", (new.decision_id,)
+    )
     sent = (reason_key, new.decision_pass, new.cause, new.note, new.supersedes)
     if tuple(stored[1:6]) != sent:
         raise HTTPException(409, "this decision_id is stored with a different answer")
@@ -292,6 +321,10 @@ from sampled as s
 where not exists (
     select 1 from decision as d where d.reason_key = s.reason_key and d.pass = %(pass)s
 )
+    -- A second answer is compared with the first, so it needs one.
+    and (%(pass)s = 1 or exists (
+        select 1 from decision as d where d.reason_key = s.reason_key and d.pass = 1
+    ))
 order by case when %(pass)s = 2 then md5(%(salt)s || s.reason_key) end collate "C",
     s.reason_key collate "C"
 limit %(limit)s
@@ -329,6 +362,8 @@ where d.pass = 1 and r.sample_cause is not null
 group by p.cause
 order by p.cause
 """
+
+HAS_JUDGE = "select 1 from prediction where judge = %s limit 1"
 
 CAUSES = """
 select cause from cause

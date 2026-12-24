@@ -922,7 +922,7 @@ curl -s -X POST http://127.0.0.1:8765/reasons/<reason_key>/decisions \
   -d '{"decision_id": "'"$(uuidgen)"'", "decision_pass": 1, "cause": "Signal failures", "note": "misread", "supersedes": "<decision_id>"}'
 ```
 
-`GET /reasons/<reason_key>` shows a text's answers, and the rules' answers once it has one. `GET /agreement` gives, per cause, the sampled texts read and agreed for the rules in this checkout. `MTD_REVIEW_HOME=<dir>` points every target at another database, for a trial that must not touch the real answers. `python -m mtd_review --docs` serves `/docs`, which loads scripts from a public CDN, so it is off by default.
+`GET /reasons/<reason_key>` shows a text's answers, and the rules' answers once it has one. `GET /agreement` gives, per cause, the sampled texts read and agreed for the rules in this checkout. `MTD_REVIEW_HOME=<dir>` points every target at another database, for a trial that must not touch the real answers. `uv run python -m mtd_review --docs` serves `/docs`, which loads scripts from a public CDN, so it is off by default.
 
 ## Merge gate
 

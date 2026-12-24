@@ -21,7 +21,9 @@ PORT = 8765
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="mtd_review", description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument(
+        "--port", type=int, default=PORT, choices=range(1024, 65536), metavar="PORT"
+    )
     parser.add_argument(
         "--docs", action="store_true", help="serve /docs, which loads scripts from a public CDN"
     )

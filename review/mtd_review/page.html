@@ -24,6 +24,8 @@
 const CAUSES = [/*CAUSES*/];
 const el = (id) => document.getElementById(id);
 let current = null;
+const problem = (detail) =>
+  typeof detail === "string" ? detail : detail.map((d) => `${d.field}: ${d.problem}`).join("; ");
 
 for (const cause of CAUSES) el("cause").add(new Option(cause, cause));
 el("cause").selectedIndex = -1;
@@ -36,7 +38,7 @@ async function next() {
   el("answer").hidden = !current;
   el("text").textContent = current ? current.reason_text : "";
   el("facts").textContent = current ? `${current.line_ids}, ${current.minutes} minutes` : "";
-  el("status").textContent = response.ok ? (current ? "" : "Nothing left in this set.") : body.detail;
+  el("status").textContent = response.ok ? (current ? "" : "Nothing left in this set.") : problem(body.detail);
   if (current) {
     // One id per text shown, so sending again after a failure is a replay, not a second answer.
     current.decision_id = crypto.randomUUID();
@@ -58,9 +60,9 @@ el("answer").addEventListener("submit", async (event) => {
       note: note === "" ? null : note,
     }),
   });
-  if (response.ok) return next();
-  const detail = (await response.json()).detail;
-  el("status").textContent = typeof detail === "string" ? detail : detail.map((d) => `${d.field}: ${d.problem}`).join("; ");
+  // 409: answered already, perhaps in another tab. Move on, and say why.
+  if (response.ok || response.status === 409) await next();
+  if (!response.ok) el("status").textContent = problem((await response.json()).detail);
 });
 
 el("pass").addEventListener("change", next);
