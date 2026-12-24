@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
+Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
 
 ## Where things stand
 

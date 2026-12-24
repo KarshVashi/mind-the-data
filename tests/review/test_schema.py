@@ -72,6 +72,12 @@ def test_rule1_key_is_the_md5_of_the_text(conn: Conn) -> None:
     assert key == hashlib.md5(TEXT.encode()).hexdigest()
 
 
+def test_rule1_key_is_the_md5_of_the_utf8_bytes(conn: Conn) -> None:
+    text = "severe delays at king’s cross st. pancras"
+    key = add_reason(conn, text)
+    assert key == hashlib.md5(text.encode("utf-8")).hexdigest()
+
+
 def test_rule1_key_cannot_be_given(conn: Conn) -> None:
     with pytest.raises(errors.GeneratedAlways):
         conn.execute(
@@ -139,23 +145,26 @@ def test_rule3_each_pass_has_its_own_first_answer(conn: Conn) -> None:
 
 def race(conninfo: str, writes: list[Callable[[Conn], object]]) -> list[Exception | None]:
     """Run each write on its own connection, all released at once. None means it committed."""
-    barrier = threading.Barrier(len(writes))
+    # A timeout, and daemon threads, so a failed connection fails the test
+    # instead of hanging the run.
+    barrier = threading.Barrier(len(writes), timeout=10)
     outcomes: list[Exception | None] = [None] * len(writes)
 
     def run(index: int) -> None:
         with psycopg.connect(conninfo) as own:
-            barrier.wait()
             try:
+                barrier.wait()
                 writes[index](own)
                 own.commit()
-            except psycopg.Error as exc:
+            except (psycopg.Error, threading.BrokenBarrierError) as exc:
                 outcomes[index] = exc
 
-    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(writes))]
+    threads = [threading.Thread(target=run, args=(i,), daemon=True) for i in range(len(writes))]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads)
     return outcomes
 
 

@@ -36,12 +36,13 @@ def pg_cluster(tmp_path_factory: pytest.TempPathFactory) -> Iterator[cluster.Clu
         data_dir=tmp_path_factory.mktemp("pg") / "data",
         socket_dir=socket_dir,
     )
-    pg.init()
-    pg.start()
     try:
+        pg.init()
+        pg.start()
         yield pg
     finally:
-        pg.stop()
+        if pg.running():
+            pg.stop()
         shutil.rmtree(socket_dir, ignore_errors=True)
 
 
