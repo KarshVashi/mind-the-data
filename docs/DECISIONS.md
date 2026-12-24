@@ -21,7 +21,7 @@ The deadline is 72 hours after the item enters this inbox. Unless a section says
 
 ## Pending
 
-D1, D67, D69, D70, D74 and D75 are open. D68 was settled by the owner on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
+D1, D67, D69, D70, D74, D75 and D80 are open. D68 was settled by the owner on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
 
 ### D67. A single-weekday timetable schedule applies on that weekday only
 
@@ -229,6 +229,7 @@ D1, D67, D69, D70, D74 and D75 are open. D68 was settled by the owner on 2026-12
 - **Choices to confirm:** "Suspended" for the suspended share means Suspended plus Part Suspended (Part Suspended is 84% of those minutes in W46); five causes were added to the first 14 (planned service changes, platform screen doors, track inspections, late running, congestion from other lines); a word that is a substring (fire, obstruction, flood) matches anywhere after a word boundary, so "firefighters" counts as fire.
 - **Seed rule:** patterns never contain a backslash, because OpenCSVSerde drops it; `(^|[^a-z])` stands for a word boundary.
 - **Alternatives:** weight causes by severity or time instead of minutes; count incidents (a cause per incident, not per minute); give each text every cause it names, with shares that sum above 100%; classify from the incident's whole run of texts; leave "No cause given" out of the denominator.
+- **Accuracy:** not yet measured. How it will be measured is D80; the figures will be added here as evidence.
 
 ### D75. Board dropouts: a train seen either side of a station but not at it
 
@@ -303,6 +304,27 @@ D1, D67, D69, D70, D74 and D75 are open. D68 was settled by the owner on 2026-12
   - **Count a train as dropped whenever it made no pass at X, as the 17 November test did.** Not taken: on this window most of those trains were on X's board (out-of-order passes, no direction).
   - **Drop `listed_not_arriving` from the count.** Open: a train shown far out that then vanishes is still a board failure to a passenger, so it counts. The split is kept so either reading can be taken.
 - **Recommendation:** accept as implemented, as an unpublished check reported beside the Honesty Gap for 18 to 24 November. Look at Turnham Green, Northwick Park and Earl's Court before any station is named in public.
+
+### D80. How accuracy is measured for disruption causes
+
+- **Entered:** 2026-12-24. **Deadline:** 2026-12-27 18:00 UTC, as a reminder. **Class:** `never-default`, because it decides how a metric's accuracy is stated before D74 can be settled. Nothing is published and no published figure moves. **Default:** none. Please settle it before any labelling starts, so the method cannot be fitted to the answers.
+- **Context:** D74 has no accuracy figure. The step-free check (D73, methodology "Step-free access") was done by hand and kept only as prose, so it cannot be run again when the rule changes. This fixes the method in advance and keeps every answer (ADR-021, proposed, or a CSV by hand if it is a no-go).
+- **Question for the reader:** "Which cause does this text name first?" That is D74's own definition. It is not the root cause.
+- **Unit:** a distinct status text, as `int_status_causes` normalises it (lower case, whitespace folded) without the space it adds at each end. Its `reason_key` is `md5(reason_text)`. A text is labelled once, whatever incident it was part of.
+- **Sample:**
+  1. Group the texts by the rule's answer (19 causes and "No cause given").
+  2. From each group take up to 12, in the order of `md5('d80' || reason_key)`. A group of 12 or fewer is read in full. The sample is at most 240 texts.
+  3. Draw it once and freeze it. Loading new texts later never changes it, and each sampled text keeps the rule's answer and its group's size as drawn.
+  4. **Judge it was drawn with:** to be recorded here when it is drawn, as `rule@` plus the first 12 hex digits of the SHA-256 of `disruption_cause_patterns.csv`.
+- **Precision per cause:** texts the owner agreed with, out of texts read in that group. Both numbers are always shown. A group read only in part with fewer than 10 answers says "too few" in place of a percentage.
+- **Sampled texts only.** Texts the rules cannot name, read after the sample is finished, help find gaps but never count towards precision.
+- **No single overall figure.** Groups are sampled at different rates, so a plain average across them would be wrong.
+- **Second pass (consistency):** the first 30 sampled texts in the order of `md5('d80-2' || reason_key)`, read at least 3 days after the first pass, without the earlier answers on show. Each is compared with the first answer given to that text, before any replacement, and the report says how often they match.
+- **The report** (`docs/data-quality/disruption-causes.md`, built from the CSV and the seed) has two tables:
+  1. *Measured accuracy.* One row per group in the sample: texts in the group, texts read, texts agreed. It describes the rules as they were when the sample was drawn, so it does not change when a pattern does.
+  2. *Current rules on the same texts.* One row per cause the owner chose, over every answered text: how many the rules in the checkout now get right, with the misses listed. It shows whether a change made anything worse. It is not a fresh accuracy figure, and the report says so.
+- **Alternatives:** a simple random sample across all texts (small causes would get a handful of answers or none); weight by minutes (a few long suspensions would dominate); one overall precision (wrong under unequal sampling rates, see above); show the rule's answer and ask to confirm it (sways the reader towards the rule).
+- **Recommendation:** accept as written, before the first answer is recorded.
 
 ## Settled on 2026-12-02, with the detail
 
