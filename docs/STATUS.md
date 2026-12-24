@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
+Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
 
 ## Where things stand
 
@@ -54,7 +54,7 @@ Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner 
 
 - **Daily build** (above). Until it is fixed and prod is rebuilt, treat the tables built after 29 November as unverified.
 - **M8 acceptance:** the one full ISO week of network-wide data is W48 (23 to 29 November); poll completeness and latency pass (see the data-quality page). The W48 station gate result is recorded in the data-quality page (338 of 509 stations measured) and the station files are published.
-- **Industrial action seed:** `rmt-tube-2026-11-26` is recorded as `held`. The RMT suspended the 17, 19 December and 4, 6 January strikes on 16 December; those rows are now `called_off`, so the next build restores those days to the strikes-excluded table (D39).
+- **Industrial action seed:** `rmt-tube-2026-11-26` is recorded as `held`. The RMT suspended the 17-18 and 19-20 December and 4-5 and 6-7 January strikes (Personnel Today, 16 December); those rows are now `called_off`. The next build and publish restate week 51's strikes-excluded table with those days back in (D39); share cards already posted are not redrawn.
 - **Poller throttle on 30 November:** one invocation was throttled. The infra deploy smoke test of run 46514719201 (21:15 UTC) hit `TooManyRequestsException` on invoking the poller and retried; this is the likely source.
 - **Cost:** November is above the plan's estimate. Whether to act is the owner's call.
 - **D1 / ADR-006:** open until the Lambda concurrency quota is granted.
