@@ -10,6 +10,7 @@ import glob
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from psycopg.conninfo import make_conninfo
 REQUIRED = ("initdb", "pg_ctl")
 SUPERUSER = "postgres"
 DATABASE = "mtd_review"
-# Most recent first, so the newest installed major version wins.
+# Searched in this order; within each, the newest major version wins.
 SEARCH_GLOBS = (
     "/usr/lib/postgresql/*/bin",
     "/opt/homebrew/opt/postgresql@*/bin",
@@ -40,16 +41,21 @@ def _version_key(directory: str) -> tuple[int, str]:
     return (int(digits) if digits else 0, directory)
 
 
-def find_bin_dir(environ: dict[str, str] | None = None) -> Path | None:
+def find_bin_dir(
+    environ: Mapping[str, str] | None = None, search_globs: Sequence[str] = SEARCH_GLOBS
+) -> Path | None:
     """The directory holding initdb and pg_ctl: PG_BIN, then PATH, then the usual places."""
     env = os.environ if environ is None else environ
     if env.get("PG_BIN"):
         explicit = Path(env["PG_BIN"])
-        return explicit if _has_programs(explicit) else None
-    on_path = shutil.which("pg_ctl", path=env.get("PATH"))
+        # A wrong PG_BIN is a mistake to report, not a reason to skip the tests.
+        if not _has_programs(explicit):
+            raise FileNotFoundError(f"PG_BIN={explicit} does not hold initdb and pg_ctl")
+        return explicit
+    on_path = shutil.which("pg_ctl", path=env.get("PATH", ""))
     if on_path and _has_programs(Path(on_path).parent):
         return Path(on_path).parent
-    for pattern in SEARCH_GLOBS:
+    for pattern in search_globs:
         for found in sorted(glob.glob(pattern), key=_version_key, reverse=True):
             if _has_programs(Path(found)):
                 return Path(found)
@@ -101,7 +107,7 @@ class Cluster:
         settings = (
             "\n# mtd-review: no TCP, a private socket, times in UTC.\n"
             "listen_addresses = ''\n"
-            f"unix_socket_directories = '{self.socket_dir}'\n"
+            f"unix_socket_directories = '{str(self.socket_dir).replace("'", "''")}'\n"
             "unix_socket_permissions = 0700\n"
             "timezone = 'UTC'\n"
         )
@@ -126,7 +132,11 @@ class Cluster:
             raise RuntimeError(f"pg_ctl start failed; see {self.log_file}")
 
     def stop(self) -> None:
-        self._run("pg_ctl", "stop", "--pgdata", str(self.data_dir), "--mode", "fast", "--wait")
+        result = self._run(
+            "pg_ctl", "stop", "--pgdata", str(self.data_dir), "--mode", "fast", "--wait"
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"pg_ctl stop failed: {result.stderr.strip()}")
 
     def ensure_running(self) -> None:
         if not self.initialised():
