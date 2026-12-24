@@ -221,6 +221,10 @@ review-sample: review-db ## Draw the D80 sample, once
 review-save: review-db ## Save the answers to review/labels/disruption_causes.csv
 	$(UV_RUN) python -m mtd_review.labels --labels $(REVIEW_LABELS)
 
+.PHONY: review
+review: review-db ## Serve the review desk on http://127.0.0.1:8765/ (REVIEW_PORT to change the port)
+	$(UV_RUN) python -m mtd_review $(if $(REVIEW_PORT),--port $(REVIEW_PORT))
+
 # >>> merge gate (protected: config/merge_policy.yaml)
 # Low-risk pull requests can be merged without the owner (ADR-011). The gate
 # always runs origin/main's copy of its code, policy and lock file, exported
