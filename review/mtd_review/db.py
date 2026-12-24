@@ -38,7 +38,13 @@ def migration_files(directory: Path = MIGRATIONS) -> list[Path]:
 
 
 def migrate(conn: psycopg.Connection[TupleRow], directory: Path = MIGRATIONS) -> list[str]:
-    """Apply every migration not yet applied. Returns the versions applied now."""
+    """Apply every migration not yet applied. Returns the versions applied now.
+
+    Needs an autocommit connection, so the transaction below is a real one
+    that commits, not a savepoint inside the caller's.
+    """
+    if not conn.autocommit:
+        raise ValueError("migrate needs an autocommit connection")
     applied_now: list[str] = []
     with conn.transaction():
         conn.execute("select pg_advisory_xact_lock(%s)", (MIGRATION_LOCK,))
@@ -51,8 +57,8 @@ def migrate(conn: psycopg.Connection[TupleRow], directory: Path = MIGRATIONS) ->
         for path in migration_files(directory):
             if path.stem in done:
                 continue
-            # Bytes, with no parameters, so psycopg sends the file as one
-            # simple query and every statement in it runs.
+            # Bytes because execute() takes a literal string, bytes or a
+            # composed query; with no parameters every statement in it runs.
             conn.execute(path.read_bytes())
             conn.execute("insert into schema_migration (version) values (%s)", (path.stem,))
             applied_now.append(path.stem)
