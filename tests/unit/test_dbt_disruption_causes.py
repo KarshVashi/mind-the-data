@@ -2,40 +2,23 @@
 
 The seed is loaded by dbt-athena through OpenCSVSerde, which drops a
 backslash. The patterns therefore use `(^|[^a-z])` boundaries and are
-checked here with Python's `re` under the rule int_status_causes follows:
-the cause whose match starts first wins, a tie goes to the lower priority.
+checked here with Python's `re` under the rule int_status_causes follows
+(mtd_review.rule, the one Python copy): the cause whose match starts first
+wins, a tie goes to the lower priority.
 The SQL itself is covered by dbt unit tests and a singular test against the
 loaded seed.
 """
 
-import csv
 import re
 from pathlib import Path
 
 import pytest
 import yaml
 
+from mtd_review.rule import NO_CAUSE, SEED, named_cause, read_patterns
+
 ROOT = Path(__file__).resolve().parents[2]
-SEEDS = ROOT / "transform" / "seeds"
-NO_CAUSE = "No cause given"
-
-
-def read_patterns() -> list[dict[str, str]]:
-    with (SEEDS / "disruption_cause_patterns.csv").open(newline="") as handle:
-        return list(csv.DictReader(handle))
-
-
-def named_cause(reason: str | None) -> str:
-    """The same normalisation and rule as int_status_causes."""
-    text = " " + re.sub(r"\s+", " ", (reason or "").replace("|", " ")).strip().lower() + " "
-    best: tuple[int, int, str] | None = None
-    for row in read_patterns():
-        found = re.search(row["pattern"], text)
-        if found:
-            candidate = (found.start(), int(row["priority"]), row["cause"])
-            if best is None or candidate < best:
-                best = candidate
-    return best[2] if best else NO_CAUSE
+SEEDS = SEED.parent
 
 
 @pytest.mark.parametrize("path", sorted(SEEDS.glob("*.csv")), ids=lambda p: p.name)
@@ -47,13 +30,13 @@ def test_seed_csv_has_no_backslash(path: Path) -> None:
 
 def test_patterns_are_unique_prioritised_and_compile() -> None:
     rows = read_patterns()
-    assert [int(r["priority"]) for r in rows] == list(range(1, len(rows) + 1))
-    assert len({r["cause"] for r in rows}) == len(rows)
-    assert NO_CAUSE not in {r["cause"] for r in rows}
+    assert [r.priority for r in rows] == list(range(1, len(rows) + 1))
+    assert len({r.cause for r in rows}) == len(rows)
+    assert NO_CAUSE not in {r.cause for r in rows}
     for row in rows:
-        re.compile(row["pattern"])
+        re.compile(row.pattern)
         # Every pattern starts at a word boundary, so "bonfire" is not "fire".
-        assert row["pattern"].startswith("(^|[^a-z])"), row["cause"]
+        assert row.pattern.startswith("(^|[^a-z])"), row.cause
 
 
 @pytest.mark.parametrize(
@@ -132,7 +115,7 @@ def test_unit_test_patterns_are_the_seed_patterns() -> None:
     document = yaml.safe_load(
         (ROOT / "transform/models/intermediate/_unit_tests_causes.yml").read_text()
     )
-    seed = {row["cause"]: row for row in read_patterns()}
+    seed = {row.cause: row for row in read_patterns()}
     copied = [
         row
         for unit_test in document["unit_tests"]
@@ -142,5 +125,5 @@ def test_unit_test_patterns_are_the_seed_patterns() -> None:
     ]
     assert copied
     for row in copied:
-        assert row["pattern"] == seed[row["cause"]]["pattern"], row["cause"]
-        assert row["priority"] == int(seed[row["cause"]]["priority"]), row["cause"]
+        assert row["pattern"] == seed[row["cause"]].pattern, row["cause"]
+        assert row["priority"] == seed[row["cause"]].priority, row["cause"]

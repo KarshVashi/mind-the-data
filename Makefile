@@ -12,7 +12,7 @@ DBT_FLAGS := --profiles-dir .
 # Terraform roots that exist so far; modules are validated through the roots that call them.
 TF_ROOTS  := $(wildcard infra/bootstrap infra/envs/prod)
 # Hand-written SQL; macros are linted as rendered inside the models that call them.
-SQL_DIRS  := $(DBT_DIR)/models $(DBT_DIR)/tests $(DBT_DIR)/analyses
+SQL_DIRS  := $(DBT_DIR)/models $(DBT_DIR)/tests $(DBT_DIR)/analyses review/reason_texts.sql
 
 # One provider download shared by every checkout and worktree, instead of
 # each .terraform/ holding its own copy (the AWS provider alone is ~700 MB).
@@ -192,6 +192,34 @@ plan: package ## terraform plan for infra/envs/prod (needs AWS read access and T
 	@[ -n "$${TF_STATE_BUCKET:-}" ] || { echo "plan: set AWS_ACCOUNT_ID or TF_STATE_BUCKET (see env.example)" >&2; exit 1; }
 	terraform -chdir=infra/envs/prod init -input=false -backend-config="bucket=$$TF_STATE_BUCKET"
 	terraform -chdir=infra/envs/prod plan -input=false -lock=false
+
+# ---- Review desk (local only; the pipeline never reads it) ------------------
+# ADR-021, D80. Every target starts the owner's Postgres in
+# ~/.local/share/mtd-review/ if it is not running. REVIEW_TEXTS= (empty) loads
+# the saved labels only, e.g. to rebuild the database from git.
+
+REVIEW_TEXTS  ?= build/review/reason_texts.csv
+REVIEW_LABELS ?= review/labels/disruption_causes.csv
+
+.PHONY: review-db
+review-db:
+	@$(UV_RUN) python -m mtd_review.local
+
+.PHONY: review-fetch
+review-fetch: review-db ## Owner only: fetch the distinct status texts from prod (read-only, profile mtd-dev)
+	AWS_PROFILE=$${AWS_PROFILE:-mtd-dev} $(UV_RUN) python -m mtd_review.fetch --out $(REVIEW_TEXTS)
+
+.PHONY: review-load
+review-load: review-db ## Load the fetched texts, the seed and the saved labels into the review database
+	$(UV_RUN) python -m mtd_review.load $(if $(REVIEW_TEXTS),--texts $(REVIEW_TEXTS)) --labels $(REVIEW_LABELS)
+
+.PHONY: review-sample
+review-sample: review-db ## Draw the D80 sample, once
+	$(UV_RUN) python -m mtd_review.sample
+
+.PHONY: review-save
+review-save: review-db ## Save the answers to review/labels/disruption_causes.csv
+	$(UV_RUN) python -m mtd_review.labels --labels $(REVIEW_LABELS)
 
 # >>> merge gate (protected: config/merge_policy.yaml)
 # Low-risk pull requests can be merged without the owner (ADR-011). The gate
