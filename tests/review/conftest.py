@@ -7,7 +7,8 @@ set, so CI cannot pass while testing nothing.
 import os
 import shutil
 import tempfile
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import psycopg
@@ -65,4 +66,26 @@ def conn(conninfo: str) -> Iterator[psycopg.Connection[TupleRow]]:
     """An autocommit connection to empty tables. Truncate gets past the append-only trigger."""
     with db.connect(conninfo, autocommit=True) as connection:
         connection.execute("truncate decision, prediction, reason")
+        yield connection
+
+
+@pytest.fixture
+def new_db(pg_cluster: cluster.Cluster) -> Callable[[], str]:
+    """Makes empty migrated databases, for tests that load files or rebuild from them."""
+
+    def make() -> str:
+        name = f"t_{uuid.uuid4().hex[:12]}"
+        db.create_database(pg_cluster.conninfo("postgres"), name)
+        info = pg_cluster.conninfo(name)
+        with db.connect(info, autocommit=True) as connection:
+            db.migrate(connection)
+        return info
+
+    return make
+
+
+@pytest.fixture
+def review_conn(new_db: Callable[[], str]) -> Iterator[psycopg.Connection[TupleRow]]:
+    """An autocommit connection to a database of its own, with only the migration's causes."""
+    with db.connect(new_db(), autocommit=True) as connection:
         yield connection

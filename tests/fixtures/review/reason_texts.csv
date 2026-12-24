@@ -1,0 +1,56 @@
+reason_text,line_ids,minutes,first_seen,last_seen
+central line: minor delays due to train cancellations.,central,5031,2026-11-05,2026-11-14
+district line: minor delays due to train cancellations.,district,3164,2026-11-05,2026-11-12
+victoria line: minor delays due to train cancellations.,victoria,2115,2026-11-04,2026-11-12
+northern line: minor delays between camden town and kennington via charing cross while we fix a points failure at kennington. good service on the rest of the line.,northern,1555,2026-11-11,2026-11-13
+windrush line: no service while we fix a points failure at surrey quays. london underground and london buses are accepting valid tickets via any reasonable route.,windrush,1140,2026-11-13,2026-11-14
+suffragette line: no service between barking and barking riverside while we fix a points failure at barking area. good service on the rest of the line.,suffragette,1110,2026-11-13,2026-11-13
+jubilee line: minor delays due to train cancellations.,jubilee,1090,2026-11-08,2026-11-13
+district line: minor delays between earl's court and tower hill due to train cancellations. good service on the rest of the line.,district,1051,2026-11-07,2026-11-08
+hammersmith and city line: minor delays due to train cancellations.,hammersmith-city,1009,2026-11-06,2026-11-14
+bakerloo line: severe delays between harrow & wealdstone and queen's park due to infrastructure damage at harlesden. good service on the rest of the line. tickets are being accepted on london buses.,bakerloo,1001,2026-11-07,2026-11-08
+district line: minor delays between earl's court and wimbledon due to train cancellations. good service on the rest of the line.,district,987,2026-11-04,2026-11-05
+central line: minor delays westbound only while we deal with a customer incident at stratford. good service eastbound.,central,822,2026-11-04,2026-11-05
+central line: minor delays between leytonstone and epping/woodford via hainault and between north acton and ealing broadway/west ruislip due to train cancellations. good service on the rest of the line.,central,800,2026-11-11,2026-11-11
+mildmay line: no service between willesden junction and clapham junction while we fix a signal failure in the wembley are. london underground accepting tickets via any reasonable routes. good service on the rest the line.,mildmay,719,2026-11-13,2026-11-13
+suffragette line: no service between barking and barking riverside while we fix a points failure at barking. good service on the rest of the line.,suffragette,712,2026-11-12,2026-11-14
+mildmay line: severe delays between willesden junction and clapham junction while we fix a signal failure at shepherd's bush. good service on the rest of the line. tickets are being accepted on london underground and london buses via any reasonable route.,mildmay,690,2026-11-10,2026-11-10
+district line: minor delays between turnham green and richmond while we fix a signal failure at shepherd's bush. good service on the rest of the line.,district,667,2026-11-10,2026-11-10
+northern line: no service between camden town and morden via bank while we respond to a fire alert at stockwell. good service on the rest of the line. tickets will be accepted on london buses,northern,631,2026-11-13,2026-11-14
+victoria line: minor delays while we fix a faulty train at green park.,victoria,595,2026-11-06,2026-11-07
+central line: minor delays between white city and ealing broadway/west ruislip and between leytonstone and epping/hainault via newbury park due to train cancellations. good service on the rest of the line.,central,561,2026-11-06,2026-11-07
+district line: minor delays between earl's court and ealing broadway due to train cancellations. good service on the rest of the line.,district,555,2026-11-08,2026-11-08
+jubilee line: minor delays between finchley road and stanmore while we fix a points failure at wembley park. good service on the rest of the line.,jubilee,549,2026-11-14,2026-11-14
+district line: minor delays between tower hill and ealing broadway and richmond while we fix a signal failure at chiswick park. good service on the rest of the line.,district,530,2026-11-14,2026-11-14
+northern line: no service between east finchley/golders green and kennington southbound only due to a late finish of engineering work at camden town. good service on the rest of the line.,northern,511,2026-11-09,2026-11-09
+mildmay line: no service between willesden junction and clapham junction while we fix a points failure at kensington (olympia). good service on the rest of the line.,mildmay,477,2026-11-14,2026-11-14
+severe delays between paddington and heathrow terminals / reading while we fix a signal failure in the paddington area. good service on the rest of the line.,elizabeth,459,2026-11-13,2026-11-14
+"district line: severe delays due to train cancellations. london buses, mildmay line, dlr, elizabeth line, c2c and south western railway are accepting valid tickets via any reasonable route.",district,456,2026-11-13,2026-11-13
+bakerloo line: minor delays between stonebridge park and harrow & wealdstone while we fix a signal failure at stonebridge park. good service on the rest of the line.,bakerloo,448,2026-11-04,2026-11-04
+victoria line: minor delays while we fix a track fault at brixton.,victoria,425,2026-11-10,2026-11-11
+circle line: minor delays due to train cancellations.,circle,418,2026-11-08,2026-11-13
+district line: severe delays between turnham green and ealing broadway due to train cancellations. good service on the rest of the line.,district,373,2026-11-09,2026-11-09
+windrush line: no service between sydenham and west croydon while we fix a points failure at west croydon. good service on the rest of the line.,windrush,365,2026-11-11,2026-11-12
+lioness line: no service due to infrastructure damage at harlesden.,lioness,363,2026-11-06,2026-11-07
+metropolitan line: part suspended while emergency services deal with a casualty on the track. good service on the rest of the line.,metropolitan,355,2026-11-09,2026-11-09
+district line: no service between turnham green and richmond while we fix a faulty train at kew gardens. good service on the rest of the line.,district,349,2026-11-13,2026-11-14
+piccadilly line: minor delays due to the unavailability of depot staff.,piccadilly,349,2026-11-13,2026-11-14
+jubilee line: minor delays while we fix a faulty train at westminster.,jubilee,312,2026-11-11,2026-11-11
+piccadilly line: minor delays between cockfosters and acton town westbound while we deal with an animal on the track. good service on the rest of the line.,piccadilly,284,2026-11-14,2026-11-14
+no service between paddington and reading / heathrow terminals while emergency services deal with a casualty on the track. good service on the rest of the line.,elizabeth,283,2026-11-11,2026-11-11
+jubilee line: minor delays between london bridge and stratford due to an earlier faulty train at north greenwich. good service on the rest of the line.,jubilee,282,2026-11-09,2026-11-09
+northern line: minor delays between camden town and high barnet while we carry out a track inspection at kentish town. good service on the rest of the line.,northern,272,2026-11-06,2026-11-06
+circle line: no service anticlockwise only while we fix a faulty train at tower hill. severe delays on the rest of the line. tickets are being accepted on london buses.,circle,249,2026-11-07,2026-11-07
+london tramlink: no service between reeves corner and elmers end du to a road traffic collision at west croydon. good service on the rest of the line.,tram,223,2026-11-13,2026-11-13
+"docklands light railway: no service between gallions reach and beckton, and minor delays between tower gateway and gallions reach while we fix a faulty train at beckton. good service on other dlr routes.",dlr,201,2026-11-11,2026-11-11
+mildmay line: severe delays due to a operational incident at caledonian road & barnsbury.,mildmay,178,2026-11-04,2026-11-04
+weaver line: minor delays while we fix an electrical fault.,weaver,148,2026-11-13,2026-11-13
+jubilee line: severe delays while we deal with a customer incident at baker street.,jubilee,140,2026-11-09,2026-11-10
+central line: minor delays due to an earlier trespasser on the track at leytonstone.,central,104,2026-11-06,2026-11-06
+metropolitan line: no service between hillingdon and uxbridge while we respond to a gas leak at uxbridge. tickets will be accepted on london buses. good service on the rest of the line.,metropolitan,78,2026-11-06,2026-11-06
+minor delays between shenfield and whitechapel due to an earlier customer incident. good service on the rest of the line.,elizabeth,78,2026-11-09,2026-11-09
+windrush line: no service between clapham junction and wandsworth road while we remove a tree from the track. good service on the rest of the line.,windrush,78,2026-11-04,2026-11-04
+minor delays between paddington and abbey wood while we fix faulty platform screen doors. good service on the rest of the line.,elizabeth,58,2026-11-12,2026-11-12
+liberty line: no service due to a train being damaged by vandalism. tickets are being accepted on london underground.,liberty,54,2026-11-07,2026-11-07
+windrush line: severe delays between sydenham and west croydon due to late running of trains. good service on the rest of line.,windrush,29,2026-11-11,2026-11-11
+weaver line: minor delays between hackney downs and chingford duo an earlier operational incident at wood street. good service on the rest of the line.,weaver,8,2026-11-06,2026-11-06
