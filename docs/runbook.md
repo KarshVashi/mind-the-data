@@ -905,6 +905,25 @@ It writes `numbers.md` (league, Disruption Index, Good Service %, completeness p
 
 The weekly files for an ISO week (`league/`, `lines/`, `meta/`, `cards/`) come from `uv run python -m mind_the_data.publish.export --week 2026-W46 --out-dir build/publish`; `--dry-run` validates them against `src/mind_the_data/publish/contract/` and writes nothing. A week that has not finished, or that the data does not yet reach past, is refused; `--allow-incomplete` writes it flagged `is_window_complete: false` and never as `league/latest.json`. Every run also rewrites the league file of every complete week with data, `league/latest.json` (always the newest complete week) and `meta/index.json`, the list of archived weeks and line files that the website reads first (D39, `docs/site-integration.md`). `git_sha` is the publishing checkout's commit, suffixed `-dirty` when it has uncommitted changes. Uploading is the weekly workflow's job ("Weekly publish").
 
+## Review desk
+
+A local tool for labelling which cause a status text names first (ADR-021, D80). It runs on your laptop only. The pipeline never reads it.
+
+1. `make review-load` loads the fetched texts, the seed and `review/labels/disruption_causes.csv`. `make review-sample` draws the sample, once.
+2. `make review` starts the database if needed and serves the page on `http://127.0.0.1:8765/` (`REVIEW_PORT=` to change the port). It listens on `127.0.0.1` only. Stop it with Ctrl-C.
+3. Answer the sample first. The gaps list (texts the rules cannot name, longest first) opens only once every sampled text has an answer.
+4. `make review-save` writes the answers to the CSV. Commit it on a branch.
+
+To change an answer, send a replacement with a note (the page does not do this):
+
+```sh
+curl -s -X POST http://127.0.0.1:8765/reasons/<reason_key>/decisions \
+  -H 'Content-Type: application/json' \
+  -d '{"decision_id": "'"$(uuidgen)"'", "decision_pass": 1, "cause": "Signal failures", "note": "misread", "supersedes": "<decision_id>"}'
+```
+
+`GET /reasons/<reason_key>` shows a text's answers, and the rules' answers once it has one. `GET /agreement` gives, per cause, the sampled texts read and agreed for the rules in this checkout. `MTD_REVIEW_HOME=<dir>` points every target at another database, for a trial that must not touch the real answers. `uv run python -m mtd_review --docs` serves `/docs`, which loads scripts from a public CDN, so it is off by default.
+
 ## Merge gate
 
 Low-risk pull requests can be merged by the project's engineer without the owner, through a gate (ADR-011). Everything else waits for the owner, as before.

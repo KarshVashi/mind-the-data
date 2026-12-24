@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review desk</title>
+</head>
+<body>
+<h1>Which cause does this text name first?</h1>
+<p>
+  <label>Pass <select id="pass"><option>1</option><option>2</option></select></label>
+  <label>Set <select id="set"><option>sample</option><option>gaps</option></select></label>
+</p>
+<p id="text"></p>
+<p id="facts"></p>
+<form id="answer" hidden>
+  <p><label>Cause <select id="cause"></select></label></p>
+  <p><label>Note <input id="note" size="60"></label> (needed for "Other named cause")</p>
+  <p><button>Save</button></p>
+</form>
+<p id="status"></p>
+<script>
+// The rule's answer and earlier answers are never fetched here, so neither
+// pass can be swayed by them.
+const CAUSES = [/*CAUSES*/];
+const el = (id) => document.getElementById(id);
+let current = null;
+const problem = (detail) =>
+  typeof detail === "string" ? detail : detail.map((d) => `${d.field}: ${d.problem}`).join("; ");
+
+for (const cause of CAUSES) el("cause").add(new Option(cause, cause));
+el("cause").selectedIndex = -1;
+
+async function next() {
+  const query = new URLSearchParams({set: el("set").value, pass: el("pass").value, limit: "1"});
+  const response = await fetch("/queue?" + query);
+  const body = await response.json();
+  current = response.ok ? body.items[0] : null;
+  el("answer").hidden = !current;
+  el("text").textContent = current ? current.reason_text : "";
+  el("facts").textContent = current ? `${current.line_ids}, ${current.minutes} minutes` : "";
+  el("status").textContent = response.ok ? (current ? "" : "Nothing left in this set.") : problem(body.detail);
+  if (current) {
+    // One id per text shown, so sending again after a failure is a replay, not a second answer.
+    current.decision_id = crypto.randomUUID();
+    el("cause").selectedIndex = -1;
+    el("note").value = "";
+  }
+}
+
+el("answer").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const note = el("note").value;
+  const response = await fetch(`/reasons/${current.reason_key}/decisions`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      decision_id: current.decision_id,
+      decision_pass: Number(el("pass").value),
+      cause: el("cause").value,
+      note: note === "" ? null : note,
+    }),
+  });
+  // 409: answered already, perhaps in another tab. Move on, and say why.
+  if (response.ok || response.status === 409) await next();
+  if (!response.ok) el("status").textContent = problem((await response.json()).detail);
+});
+
+el("pass").addEventListener("change", next);
+el("set").addEventListener("change", next);
+next();
+</script>
+</body>
+</html>
