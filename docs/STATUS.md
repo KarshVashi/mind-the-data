@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
+Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
 
 ## Where things stand
 
@@ -49,6 +49,7 @@ Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | (no number yet) | In progress | Daily build fix: timetable weekday carry-forward (D79) |
+| This PR | Open | Review desk for the disruption-cause rules (D74, ADR-021), part 2 of 5: the Postgres schema and its tests. Local only; the pipeline does not use it |
 
 ## Blockers and pending
 
