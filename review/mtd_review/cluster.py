@@ -67,11 +67,14 @@ class Cluster:
         return self.data_dir / "server.log"
 
     def _run(self, program: str, *args: str) -> subprocess.CompletedProcess[str]:
+        # On macOS the postmaster refuses to start without a valid LC_ALL
+        # ("postmaster became multithreaded during startup").
         return subprocess.run(
             [str(self.bin_dir / program), *args],
             check=False,
             capture_output=True,
             text=True,
+            env={**os.environ, "LC_ALL": "C"},
         )
 
     def initialised(self) -> bool:
