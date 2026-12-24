@@ -55,6 +55,8 @@ flowchart LR
 
 `dev` and `prod` dbt targets write to separate Glue databases and S3 prefixes, both reading the same raw data. Each target has its own Athena workgroup with an enforced per-query scan cap; the ops workgroup for health checks has a lower one.
 
+**Review desk.** `review/mtd_review/` is a local tool for labelling disruption causes (ADR-021). It is a Postgres database and a small FastAPI app on the owner's laptop, bound to `127.0.0.1`. The pipeline does not depend on it: no Lambda, workflow, model or published file reads it, and it is not in the Lambda package. Its answers reach git as `review/labels/disruption_causes.csv`, and that file, not the database, is the record. Deleting the database changes nothing that is built or published.
+
 ## Monitoring
 
 - **CloudWatch alarms** to SNS email: poller error rate, poller throttles, no objects written per feed for 10 minutes (line status, line disruption, station arrivals, line arrivals), and TfL request failures.
