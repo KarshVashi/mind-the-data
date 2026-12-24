@@ -9,7 +9,7 @@ import pytest
 
 from mtd_review import db, labels, load, rule, sample
 
-from .helpers import TEXTS, Conn, answer, key, sampled
+from .helpers import TEXTS, Conn, answer, key, sampled, snapshot
 
 T0 = datetime(2026, 12, 24, 9, 30, tzinfo=UTC)
 
@@ -147,9 +147,9 @@ def first_sampled(rows: list[dict[str, str]]) -> dict[str, str]:
         lambda rows: first_answered(rows).update(note="a note added later"),
         lambda rows: first_answered(rows).update(decided_at="2026-12-25T00:00:00.000000+00:00"),
         lambda rows: [
-            row.update(sample_of="99")
+            row.update(sample_of="14")
             for row in rows
-            if row["reason_text"] == first_sampled(rows)["reason_text"]
+            if row["sample_cause"] == "Train cancellations"
         ],
     ],
     ids=["changed note", "changed time", "changed sample"],
@@ -222,4 +222,72 @@ def test_a_malformed_saved_file_is_refused(
         writer.writeheader()
         writer.writerows(rows)
     with pytest.raises(ValueError, match=message):
+        labels.read(saved)
+
+
+def test_a_database_with_another_sample_refuses_the_saved_one(
+    review_conn: Conn, new_db: Callable[[], str], tmp_path: Path
+) -> None:
+    answered_part_of_the_sample(review_conn)
+    saved = tmp_path / "saved.csv"
+    labels.save(review_conn, saved)
+    with db.connect(new_db(), autocommit=True) as other:
+        # A trial draw over fewer texts gives a different sample.
+        fewer = tmp_path / "fewer.csv"
+        fewer.write_text("".join(TEXTS.read_text().splitlines(keepends=True)[:-10]))
+        load.load(other, texts=fewer, labels=None)
+        sample.draw(other, rule.judge())
+        before = snapshot(other)
+        with pytest.raises(labels.LabelsConflict, match="different sample"):
+            load.load(other, texts=None, labels=saved)
+        assert snapshot(other) == before
+
+
+def test_save_refuses_to_drop_what_the_file_holds(
+    review_conn: Conn, new_db: Callable[[], str], tmp_path: Path
+) -> None:
+    answered_part_of_the_sample(review_conn)
+    saved = tmp_path / "saved.csv"
+    labels.save(review_conn, saved)
+    kept = saved.read_bytes()
+    with db.connect(new_db(), autocommit=True) as empty:
+        with pytest.raises(labels.SaveRefused, match="lacks 7 saved answers and 54 sampled"):
+            labels.save(empty, saved)
+        assert saved.read_bytes() == kept
+        labels.save(empty, saved, force=True)
+        assert saved.read_text() == ",".join(labels.COLUMNS) + "\n"
+
+
+def test_a_replacement_saved_before_its_original_still_rebuilds(
+    review_conn: Conn, new_db: Callable[[], str], tmp_path: Path
+) -> None:
+    load.load(review_conn, texts=TEXTS, labels=None)
+    text = next(str(t) for (t,) in review_conn.execute("select reason_text from reason"))
+    # A clock that went back: the replacement sorts first in the file.
+    original = answer(review_conn, text, "Signal failures", decided_at=T0)
+    answer(
+        review_conn,
+        text,
+        "Points failures",
+        note="names the points first",
+        supersedes=original,
+        decided_at=T0 - timedelta(hours=1),
+    )
+    saved = tmp_path / "saved.csv"
+    labels.save(review_conn, saved)
+    assert read_rows(saved)[0]["supersedes"] == str(original)
+    with db.connect(new_db(), autocommit=True) as rebuilt:
+        assert load.load(rebuilt, texts=None, labels=saved).answers_added == 2
+        labels.save(rebuilt, tmp_path / "again.csv")
+    assert (tmp_path / "again.csv").read_bytes() == saved.read_bytes()
+
+
+def test_a_saved_sample_with_a_text_missing_is_refused(review_conn: Conn, tmp_path: Path) -> None:
+    answered_part_of_the_sample(review_conn)
+    saved = tmp_path / "saved.csv"
+    labels.save(review_conn, saved)
+    rows = read_rows(saved)
+    missing = next(row for row in rows if row["sample_cause"] and not row["decision_id"])
+    edit_saved(saved, lambda rows: rows.remove(next(r for r in rows if r == missing)))
+    with pytest.raises(ValueError, match="incomplete or inconsistent"):
         labels.read(saved)

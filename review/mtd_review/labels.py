@@ -3,13 +3,15 @@
 The CSV is the record (ADR-021): it can rebuild the database, and saving
 again gives the same bytes. It has one row per answer, replaced ones
 included, and one row for each sampled text with no answer yet, so a rebuild
-keeps the whole frozen sample. Times are in UTC whatever the laptop's zone.
+keeps the whole frozen sample. decided_at is in UTC whatever the laptop's
+zone; first_seen and last_seen are London dates, as the fetch gives them.
 """
 
 import argparse
 import csv
 import io
 import os
+import sys
 import tempfile
 import uuid
 from collections.abc import Iterable, Sequence
@@ -20,7 +22,8 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import TupleRow
 
-from mtd_review.rule import REPO_ROOT
+from mtd_review.rule import REPO_ROOT, normalise
+from mtd_review.sample import PER_GROUP
 
 LABELS = REPO_ROOT / "review" / "labels" / "disruption_causes.csv"
 COLUMNS = (
@@ -44,6 +47,10 @@ Conn = psycopg.Connection[TupleRow]
 
 class LabelsConflict(ValueError):
     """The saved labels disagree with what the database already holds."""
+
+
+class SaveRefused(RuntimeError):
+    """Saving would drop answers or sampled texts the saved file already holds."""
 
 
 @dataclass(frozen=True)
@@ -99,15 +106,34 @@ def render(rows: Iterable[Sequence[object]]) -> str:
     return out.getvalue()
 
 
-def save(conn: Conn, path: Path = LABELS) -> int:
-    """Write every answer and every sampled text. Returns the number of rows."""
+def save(conn: Conn, path: Path = LABELS, *, force: bool = False) -> int:
+    """Write every answer and every sampled text. Returns the number of rows.
+
+    The file is the record, so a database that lacks some of what it holds
+    (an empty or trial one, say) may not overwrite it unless forced.
+    """
     with conn.transaction():
         # Rendering converts to UTC anyway; this keeps the session from
         # depending on the laptop's zone too.
         conn.execute("set local time zone 'UTC'")
         rows = conn.execute(SAVE_QUERY).fetchall()
+    if path.exists() and not force:
+        _check_nothing_dropped(read(path), rows)
     _write_atomically(path, render(rows))
     return len(rows)
+
+
+def _check_nothing_dropped(saved: list[Label], rows: Sequence[Sequence[object]]) -> None:
+    ids = {str(row[7]) for row in rows if row[7] is not None}
+    sampled = {str(row[0]) for row in rows if row[5] is not None}
+    lost_answers = [str(x.decision.decision_id) for x in saved if x.decision]
+    lost = [i for i in lost_answers if i not in ids]
+    lost_texts = {x.reason_text for x in saved if x.sample_cause} - sampled
+    if lost or lost_texts:
+        raise SaveRefused(
+            f"the database lacks {len(lost)} saved answers and {len(lost_texts)} sampled texts"
+            " in the file; run make review-load first, or pass --force"
+        )
 
 
 def _write_atomically(path: Path, text: str) -> None:
@@ -162,6 +188,8 @@ def _parse(row: dict[str, str], line: int) -> Label:
         raise ValueError(f"line {line}: {error}") from error
     if not label.reason_text:
         raise ValueError(f"line {line}: empty reason_text")
+    if normalise(label.reason_text) != label.reason_text:
+        raise ValueError(f"line {line}: reason_text is not normalised as int_status_causes does")
     if label.decision is None and label.sample_cause is None:
         raise ValueError(f"line {line}: neither an answer nor a sampled text")
     return label
@@ -172,7 +200,23 @@ def read(path: Path) -> list[Label]:
         reader = csv.DictReader(handle)
         if tuple(reader.fieldnames or ()) != COLUMNS:
             raise ValueError(f"{path}: columns must be {', '.join(COLUMNS)}")
-        return [_parse(row, reader.line_num) for row in reader]
+        labels = [_parse(row, reader.line_num) for row in reader]
+    _check_sample(labels)
+    return labels
+
+
+def _check_sample(labels: Sequence[Label]) -> None:
+    """A whole sample or none: each group keeps one size and all its drawn texts."""
+    groups: dict[str, tuple[set[int], set[str]]] = {}
+    for label in labels:
+        if label.sample_cause is None or label.sample_of is None:
+            continue
+        sizes, texts = groups.setdefault(label.sample_cause, (set(), set()))
+        sizes.add(label.sample_of)
+        texts.add(label.reason_text)
+    for cause, (sizes, texts) in groups.items():
+        if len(sizes) != 1 or len(texts) != min(next(iter(sizes)), PER_GROUP):
+            raise ValueError(f"the saved sample for {cause!r} is incomplete or inconsistent")
 
 
 def causes_named(labels: Iterable[Label]) -> set[str]:
@@ -199,7 +243,7 @@ def _in_dependency_order(decisions: list[tuple[str, Decision]]) -> list[tuple[st
             raise ValueError("the saved answers replace each other in a loop")
         ordered += ready
         placed |= {decision.decision_id for _, decision in ready}
-        pending = [item for item in pending if item not in ready]
+        pending = [item for item in pending if item[1].decision_id not in placed]
     return ordered
 
 
@@ -207,9 +251,10 @@ def restore(conn: Conn, labels: Sequence[Label]) -> int:
     """Add the saved texts, sample and answers. Returns the number of answers added.
 
     Runs inside the caller's transaction. A text already loaded keeps its
-    counts (the fetched file is newer). A sample is only ever filled in where
-    a text has none; a different one is a conflict, as is a saved answer
-    that differs from the stored answer with the same id.
+    counts (the fetched file is newer). The saved sample is filled in only
+    when the database has none; a database with a sample must hold the same
+    one, so two draws can never be mixed. A saved answer that clashes with a
+    stored one is a conflict.
     """
     texts: dict[str, Label] = {}
     for label in labels:
@@ -222,21 +267,34 @@ def restore(conn: Conn, labels: Sequence[Label]) -> int:
             " values (%s, %s, %s, %s, %s) on conflict (reason_key) do nothing",
             (label.reason_text, label.line_ids, label.minutes, label.first_seen, label.last_seen),
         )
-        if label.sample_cause is None:
-            continue
-        stored = conn.execute(
-            "select sample_cause, sample_of from reason where reason_key = md5(%s)",
-            (label.reason_text,),
-        ).fetchone()
-        assert stored is not None
-        if stored == (None, None):
-            conn.execute(
+    saved_sample = {
+        (label.reason_text, label.sample_cause, label.sample_of)
+        for label in texts.values()
+        if label.sample_cause is not None
+    }
+    stored_sample = set(
+        conn.execute(
+            "select reason_text, sample_cause, sample_of from reason where sample_cause is not null"
+        ).fetchall()
+    )
+    if saved_sample and not stored_sample:
+        with conn.cursor() as cursor:
+            cursor.executemany(
                 "update reason set sample_cause = %s, sample_of = %s where reason_key = md5(%s)",
-                (label.sample_cause, label.sample_of, label.reason_text),
+                [(cause, size, text) for text, cause, size in saved_sample],
             )
-        elif stored != (label.sample_cause, label.sample_of):
-            raise LabelsConflict(f"the stored sample differs for {label.reason_text!r}")
+    elif saved_sample and stored_sample != saved_sample:
+        raise LabelsConflict("the database holds a different sample from the saved one")
 
+    try:
+        return _restore_answers(conn, labels)
+    except psycopg.IntegrityError as error:
+        raise LabelsConflict(
+            f"a saved answer clashes with a stored one ({error.diag.constraint_name})"
+        ) from error
+
+
+def _restore_answers(conn: Conn, labels: Sequence[Label]) -> int:
     added = 0
     answers = [(label.reason_text, label.decision) for label in labels if label.decision]
     for reason_text, decision in _in_dependency_order(answers):
@@ -281,9 +339,16 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--labels", type=Path, default=LABELS)
+    parser.add_argument(
+        "--force", action="store_true", help="overwrite even if answers would be dropped"
+    )
     args = parser.parse_args(argv)
     with open_home() as conn:
-        rows = save(conn, args.labels)
+        try:
+            rows = save(conn, args.labels, force=args.force)
+        except SaveRefused as refused:
+            print(f"review-save: nothing written: {refused}", file=sys.stderr)
+            return 1
     print(f"{rows} rows saved to {args.labels}")
     return 0
 
