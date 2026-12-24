@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
+Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67, D69, D70, D74, D75 and D80 are open.
 
 ## Where things stand
 
@@ -49,6 +49,7 @@ Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | (no number yet) | In progress | Daily build fix: timetable weekday carry-forward (D79) |
+| (no number yet) | In progress | Review desk for disruption causes: decision record (ADR-021, proposed) and the accuracy method (D80). Go or no-go waits on the owner's first fetch and timing |
 
 ## Blockers and pending
 
@@ -63,7 +64,7 @@ Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner 
 
 1. Confirm `rmt-tube-2026-11-26` as `held` or `called_off`.
 2. Set `OPEN_DATA_ENABLED` when you want the monthly open data to go out (runbook, "Monthly open data"); the November run is waiting.
-3. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
+3. Decide on D67, D69, D70, D74, D75, D80 and D1 (DECISIONS.md).
 4. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
 
 ## Upcoming dated checks

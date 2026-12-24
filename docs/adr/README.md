@@ -44,3 +44,4 @@ What gets easier, what gets harder, what to revisit and when.
 | [015](015-divisions-seed-from-two-weeks.md) | Seed the divisions from two complete weeks, provisional until four exist (amends PLAN M6) | accepted |
 | [016](016-network-wide-arrivals.md) | Collect arrivals for every station through the per-line endpoint | accepted |
 | [017](017-mart-contracts.md) | Enforced dbt contracts on the marts that publishing reads | proposed |
+| [021](021-review-desk.md) | A local review desk for labelling disruption causes | proposed |
