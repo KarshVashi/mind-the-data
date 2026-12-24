@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
+Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
 
 ## Where things stand
 
@@ -54,17 +54,16 @@ Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner 
 
 - **Daily build** (above). Until it is fixed and prod is rebuilt, treat the tables built after 29 November as unverified.
 - **M8 acceptance:** the one full ISO week of network-wide data is W48 (23 to 29 November); poll completeness and latency pass (see the data-quality page). The W48 station gate result is recorded in the data-quality page (338 of 509 stations measured) and the station files are published.
-- **Industrial action seed:** `rmt-tube-2026-11-26` ended on 2026-11-27 and still has its announced status. The owner must confirm held or called off (runbook, "Industrial action seed"); `ops-daily` flags it until then.
+- **Industrial action seed:** `rmt-tube-2026-11-26` is recorded as `held`. The RMT suspended the 17-18 and 19-20 December and 4-5 and 6-7 January strikes (Personnel Today, 16 December); those rows are now `called_off`. The next build and publish restate week 51's strikes-excluded table with those days back in (D39); share cards already posted are not redrawn.
 - **Poller throttle on 30 November:** one invocation was throttled. The infra deploy smoke test of run 46514719201 (21:15 UTC) hit `TooManyRequestsException` on invoking the poller and retried; this is the likely source.
 - **Cost:** November is above the plan's estimate. Whether to act is the owner's call.
 - **D1 / ADR-006:** open until the Lambda concurrency quota is granted.
 
 ## Owner steps outstanding
 
-1. Confirm `rmt-tube-2026-11-26` as `held` or `called_off`.
-2. Set `OPEN_DATA_ENABLED` when you want the monthly open data to go out (runbook, "Monthly open data"); the November run is waiting.
-3. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
-4. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
+1. Set `OPEN_DATA_ENABLED` when you want the monthly open data to go out (runbook, "Monthly open data"); the November run is waiting.
+2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
+3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
 
 ## Upcoming dated checks
 
@@ -72,4 +71,4 @@ Updated: 2026-12-02. Every PR updates this page. Decisions waiting on the owner 
 | --- | --- |
 | After the daily-build fix | `transform-daily` green on `main`; then republish week 48 so the league file's `open_decisions` drops D68 |
 | 2026-12-07 | W49 complete: second week of network-wide data, first week-on-week station comparison |
-| 2027-01-04 to 07 | Next announced strike days in the seed (then 17 to 18, 23 to 24 and 25 to 26 February) |
+| 2027-02-17 to 26 | Next announced strike days in the seed (17 to 18, 23 to 24 and 25 to 26 February) |

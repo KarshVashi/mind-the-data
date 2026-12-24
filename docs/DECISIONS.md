@@ -877,6 +877,7 @@ These come from the rest of M6: divisions, the season table, the Recovery Time t
 - **Alternatives:** drop only the strike hours (noon to noon), not whole days; exclude only the lines that ran no service, from TfL's status that day.
 - **Class:** `never-default` (metric semantics, publishing).
 - **Settled 2026-11-15 (owner):** Accepted. The 26 and 27 November and December rows are confirmed as `announced`, and the five January and February 2027 rows are added (ITV, 6 November 2026, corroborated by Time Out and ianVisits).
+- **Updated 2026-12-24:** the 17-18 and 19-20 December and 4-5 and 6-7 January rows are `called_off`. The RMT suspended them after Acas talks (Personnel Today, 16 December 2026); the February 2027 rows stay `announced`.
 
 ### D61. Sensitivity weight sets
 
