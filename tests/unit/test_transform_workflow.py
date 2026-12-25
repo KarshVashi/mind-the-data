@@ -211,6 +211,13 @@ def test_late_load_is_last_and_never_fails_the_job() -> None:
     assert "environment" not in load()["jobs"]["build"]
 
 
+@pytest.mark.parametrize("name", ["warn on failed station build", "warn on failed late-trip load"])
+def test_a_warning_shows_even_after_an_earlier_step_failed(name: str) -> None:
+    # Without !cancelled() the condition gains an implicit success(), so a
+    # line-level build that failed first would hide the warning.
+    assert step("build", "name", name)["if"].startswith("${{ !cancelled() && ")
+
+
 def test_only_the_late_load_step_sees_the_database_address() -> None:
     workflows = WORKFLOW.parent
     holders = [
