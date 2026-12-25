@@ -311,6 +311,7 @@ D1, D67, D69, D70, D74, D75 and D81 are open. D68 was settled by the owner on 20
 - **Pass times are predictions.** `pass_time` in `int_station_vehicle_passes` is the expected arrival at the train's last sighting on the boards, not an observed arrival. It is used as the time the train was at the station for both A and B. The error is about a minute either way, and it is part of the owner's 10-trip check before launch.
 - **Took:**
   1. The direction is the one in which B comes after A in the line's station order (`station` table, from the route sequence). A pair with no such direction, or on different branches with no direct train, is refused (422).
+     A pair with a terminus at either end is also refused in the first version: a train ending its run carries no direction and gets no pass there (D65), and a train starting there sits on the board before it leaves, so neither time is reliable. The count in ADR-022 showed the effect on the Victoria line at Walthamstow Central.
   2. A candidate is a pass at A, in that direction, with `pass_time` from T to T + 90 minutes.
   3. Its arrival is the first pass at B by the same `vehicle_id`, same line and direction, after the pass at A and within 2 hours of it, with no other pass of that vehicle at A in between. So a vehicle id that comes round again later is not joined to its earlier lap.
   4. A train that turns back, or takes another branch, before B never passes B in that direction, so it is not a candidate.

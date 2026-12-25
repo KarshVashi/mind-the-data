@@ -18,7 +18,18 @@ Both held because every published answer could be written out in advance. This o
 
 **Is it worth it?** Before deciding, a count is run on prod for four trips on the Central and Victoria lines, asked every 5 minutes from 07:00 to 21:55 over the last 28 days (strike days left out), comparing each with the usual time for that slot. The bar is: at least two of the four trips 15 or more minutes late on 3 or more separate days. The count is rougher than D81: it treats London time as UTC (right until 28 March 2027), puts Saturdays and Sundays together, and compares within the same 28 days. Its `no_train_within_90_min` column also counts closures and missing data, so it is not counted as late.
 
-> Result: _to be filled in from the count before this record is accepted._
+Result, run on 25 December 2026 over 27 November to 24 December (query `b3b4714e-e1d9-485a-bc09-c22234a2b559`, 102.4 MB scanned):
+
+| Trip | Times asked | No train within 90 min | 15+ min late | Days with a late trip | Worst, minutes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Oxford Circus to Stratford | 4,860 | 188 | 19 | 6 | 52.6 |
+| Stratford to Oxford Circus | 4,860 | 190 | 18 | 4 | 62.0 |
+| Victoria to Walthamstow Central | 4,860 | 461 | 1,138 | 24 | 153.0 |
+| Walthamstow Central to Victoria | 4,860 | 583 | 1,048 | 24 | 153.6 |
+
+**Go**, on the Central line alone: both of its trips were 15 minutes late on 3 or more separate days, which meets the bar. Late answers are rare (under 0.4% of the times asked), so the page will mostly say "not late", but the days it says "late" are real candidates.
+
+The Victoria rows do not measure lateness. Walthamstow Central is a terminus. A train that ends its run there carries no direction on the boards, so it is never given a pass there (D65), and in dev that station has passes in one direction only. A train starting there sits on the board before it leaves, so its pass time is not a departure time. Nearly every Victoria answer was therefore built from a later train or a later lap. So the first version is the Central line, and a terminus at either end of a trip is not supported (D81).
 
 ## Decision
 
@@ -38,7 +49,7 @@ prod tables --(daily, GitHub Actions)--> Postgres (Neon) <--(read only)-- FastAP
 
 The meaning of each answer (took, usual, longer than usual, and the four verdicts) is D81.
 
-**First version:** one line, Victoria or Central, whichever did better in the count above. Both keep a vehicle id with the train. Trips between two stations on that line, with no change. Other lines follow as the data allows: Bakerloo, Jubilee, Northern, Piccadilly, Metropolitan. Not the District, DLR or Waterloo & City, whose trains cannot be followed, and not the Circle or Hammersmith & City until D52 is solved.
+**First version:** the Central line, from the count above, between two stations that are not termini. Both keep a vehicle id with the train. Trips between two stations on that line, with no change. Other lines follow as the data allows: Bakerloo, Jubilee, Northern, Piccadilly, Metropolitan. Not the District, DLR or Waterloo & City, whose trains cannot be followed, and not the Circle or Hammersmith & City until D52 is solved.
 
 **Hosting:** Neon's free Postgres plan and Render's free web service, served at its own subdomain of the site. As read on their pricing pages on 24 and 25 December 2026, and to be checked again at signup: neither needs a card, so going over a limit pauses the service rather than sending a bill, and Render's service sleeps after 15 quiet minutes and takes about a minute to wake. A flood of questions on a free plan therefore pauses the service, which is acceptable.
 
