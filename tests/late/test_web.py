@@ -288,6 +288,55 @@ def test_the_page_says_when_the_database_is_down() -> None:
     assert response.headers["cache-control"] == NO_STORE["Cache-Control"]
 
 
+def test_the_answer_is_said_in_a_word_and_sets_the_page_tone(app: FastAPI) -> None:
+    late = get(app, "/", trip()).text
+    assert '<body class="v-late_15">' in late
+    assert f'<p class="question">{page.QUESTION}</p>' in late
+    assert '<p class="word">Yes</p>' in late
+    calm = get(app, "/", trip(at="2026-12-10T07:25")).text
+    assert '<p class="word">No</p>' in calm
+    assert '<body class="v-not_late_15">' in calm
+    assert "Check another trip" in calm
+
+
+def test_the_page_needs_no_inline_style(app: FastAPI) -> None:
+    # The policy allows styles only from the service itself, so a style
+    # attribute would be ignored by the browser.
+    response = get(app, "/", trip())
+    assert "style-src 'self'" in response.headers["content-security-policy"]
+    assert "style=" not in response.text
+    for n in (0, 49, 82, 91, 100):
+        assert f".w{n} {{ width: {n}%; }}" in page.STYLE
+        assert f".at{n} {{ left: {n}%; }}" in page.STYLE
+
+
+def test_an_answer_without_a_comparison_shows_no_figures(app: FastAPI) -> None:
+    html = get(app, "/", trip(at="2026-12-06T12:00")).text
+    assert 'class="stats"' not in html
+    assert '<p class="word">' in html
+
+
+def test_one_minute_is_singular() -> None:
+    assert page._minutes(1) == "1 minute"
+    assert page._minutes(2) == "2 minutes"
+
+
+def test_every_verdict_has_a_word() -> None:
+    assert set(page.WORDS) == set(page.HEADINGS)
+
+
+def test_the_figures_add_up_and_mark_15_minutes_over_usual() -> None:
+    figures = page._figures(41, 22, 19)
+    assert "<strong>41 min</strong>" in figures
+    assert "<strong>22 min</strong>" in figures
+    assert "<strong>+19 min</strong>" in figures
+    # 22 + 15 = 37 on a scale of 41 x 1.1 = 45.1: 82%; took 41 is 91%, usual 22 is 49%.
+    assert 'class="mark at82"' in figures
+    assert 'class="fill w91"' in figures
+    assert 'class="fill w49"' in figures
+    assert "<strong>&#8722;3 min</strong>" in page._figures(20, 23, -3)
+
+
 def test_an_empty_store_says_nothing_is_loaded_yet() -> None:
     html = page.render(now=NOW)
     assert page.NOTHING_LOADED in html
