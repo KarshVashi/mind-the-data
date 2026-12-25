@@ -279,6 +279,13 @@ def gap_overlaps(
     return [bool(r[1]) for r in rows]
 
 
+def _tidy(text: str | None) -> str | None:
+    """Collapse runs of whitespace and trim the ends; an empty result is no text."""
+    if text is None:
+        return None
+    return " ".join(text.split()) or None
+
+
 def tfl_said(
     conn: Conn, line_id: str, start: datetime, end: datetime
 ) -> tuple[tuple[Said, ...], bool]:
@@ -299,6 +306,10 @@ def tfl_said(
         if is_missing:
             not_recorded = True
             continue
+        # TfL's text sometimes carries stray spaces. Tidy it before comparing, so runs
+        # that differ only in spacing merge, and the page and API quote clean text.
+        description = _tidy(description)
+        reason = _tidy(reason)
         if said and (said[-1].status, said[-1].reason, said[-1].is_planned) == (
             description,
             reason,

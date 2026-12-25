@@ -5,6 +5,7 @@ TestClient (which warns, and warnings fail the tests here).
 """
 
 import asyncio
+import hashlib
 import json
 import re
 import time
@@ -375,6 +376,14 @@ def test_the_style_sheet() -> None:
     response = get(create_app(None), "/style.css")
     assert response.headers["content-type"].startswith("text/css")
     assert response.text == page.STYLE
+
+
+def test_the_page_names_its_style_sheet_by_its_content() -> None:
+    html = get(create_app(None), "/").text
+    assert f'href="/style.css?v={page.STYLE_VERSION}"' in html
+    assert page.STYLE_VERSION == hashlib.sha256(page.STYLE.encode()).hexdigest()[:12]
+    versioned = get(create_app(None), page.STYLE_HREF)
+    assert versioned.text == page.STYLE
 
 
 # ---- headers and logs ------------------------------------------------------------------
