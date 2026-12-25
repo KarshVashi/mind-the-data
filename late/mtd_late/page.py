@@ -1,8 +1,10 @@
-"""The one plain page: a form and, once asked, the answer in sentences.
+"""The one page: a form and, once asked, the answer as a word, figures and sentences.
 
-Server-rendered, with no script, no cookies and nothing fetched from
-elsewhere. Every field has a label, and a verdict is always said in words,
-never by colour alone. It never says a refund is owed: only TfL decides.
+Server-rendered, with no script, no cookies, no inline styles and nothing
+fetched from elsewhere, so the content security policy can stay strict. Every
+field has a label. The verdict sets the page's colour, but is always said in a
+word as well, never by colour alone. It never says a refund is owed: only TfL
+decides.
 """
 
 from collections.abc import Sequence
@@ -34,29 +36,85 @@ HEADINGS = {
     "no_train": "No train seen",
     "not_known": "We cannot say",
 }
+# The answer to the page's question, said in a word as well as by colour.
+QUESTION = "15 minutes or more longer than usual?"
+WORDS = {"late_15": "Yes", "not_late_15": "No", "no_train": "Unclear", "not_known": "Not known"}
 
 STYLE = """\
-:root { color-scheme: light dark; --ink: #1b1b1b; --paper: #ffffff; --line: #6b6b6b; }
-@media (prefers-color-scheme: dark) { :root { --ink: #f2f2f2; --paper: #161616; --line: #a0a0a0; } }
+:root {
+  color-scheme: light dark;
+  --ink: #14161a; --muted: #5b616b; --paper: #f4f5f7; --card: #ffffff; --edge: #d9dce1;
+  --field: #ffffff; --accent: #1f4fd1; --accent-ink: #ffffff; --tint: #eef2fd;
+  --late: #c0362c; --late-tint: #fdeeed; --ok: #1f7a45; --ok-tint: #e9f6ee;
+  --unclear: #8a5a00; --unclear-tint: #fbf3e2; --radius: 1rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #eceef1; --muted: #a3a9b3; --paper: #0f1114; --card: #181b20; --edge: #2c3139;
+    --field: #111317; --accent: #7aa2ff; --accent-ink: #0b0d10; --tint: #18213a;
+    --late: #ff7a6e; --late-tint: #3a1715; --ok: #5fd08f; --ok-tint: #12301f;
+    --unclear: #f0b54a; --unclear-tint: #33270f;
+  }
+}
+body.v-late_15 { --accent: var(--late); --tint: var(--late-tint); }
+body.v-not_late_15 { --accent: var(--ok); --tint: var(--ok-tint); }
+body.v-no_train, body.v-not_known, body.v-problem { --accent: var(--unclear); --tint: var(--unclear-tint); }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink);
-  font: 1.0625rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-main { max-width: 38rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
-h1 { font-size: 1.6rem; line-height: 1.2; margin: 1rem 0 0.5rem; }
-h2 { font-size: 1.25rem; margin: 0 0 0.5rem; }
+  font: 1rem/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  border-top: 0.375rem solid var(--accent); }
+main { max-width: 42rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+header { margin-bottom: 1.5rem; }
+.eyebrow { margin: 0; font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--accent); }
+h1 { font-size: clamp(1.75rem, 4vw, 2.4rem); line-height: 1.1; letter-spacing: -0.02em;
+  margin: 0.35rem 0 0.6rem; }
+.lead { margin: 0; color: var(--muted); font-size: 1.0625rem; }
+h2 { font-size: 1.125rem; margin: 0 0 1rem; }
+.card { background: var(--card); border: 1px solid var(--edge); border-radius: var(--radius);
+  padding: 1.25rem; margin: 0 0 1.25rem; box-shadow: 0 1px 2px rgb(0 0 0 / 0.04); }
+.pair { display: grid; gap: 0 1rem; }
+@media (min-width: 34rem) { .pair { grid-template-columns: 1fr 1fr; } }
 .field { margin: 0 0 1rem; }
-label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
-select, input, button { font: inherit; width: 100%; padding: 0.6rem; border: 2px solid var(--line);
-  border-radius: 0.3rem; background: var(--paper); color: var(--ink); }
-button { width: auto; font-weight: 600; cursor: pointer; }
-:focus-visible { outline: 3px solid #1d70b8; outline-offset: 2px; }
-.answer, .problem { border: 3px solid var(--line); border-left-width: 0.75rem; border-radius: 0.3rem;
-  padding: 0.75rem 1rem; margin: 1.5rem 0; }
-.answer.late_15 { border-color: #b3261e; }
-.answer.not_late_15 { border-color: #2e7d32; }
-.small, footer { font-size: 0.9375rem; }
-footer { border-top: 1px solid var(--line); margin-top: 2rem; padding-top: 1rem; }
+label { display: block; font-size: 0.875rem; font-weight: 600; margin-bottom: 0.35rem; }
+select, input { font: inherit; width: 100%; padding: 0.7rem 0.8rem; border: 1px solid var(--edge);
+  border-radius: 0.6rem; background: var(--field); color: var(--ink); }
+button { font: inherit; font-weight: 700; border: 0; border-radius: 0.6rem; cursor: pointer;
+  padding: 0.75rem 1.4rem; background: var(--accent); color: var(--accent-ink); }
+button:hover { filter: brightness(1.08); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.answer { border: 2px solid var(--accent); background: var(--card); padding: 0; overflow: hidden; }
+.verdict { background: var(--tint); padding: 1.25rem; display: grid; gap: 0.25rem; }
+.question { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+.word { margin: 0; font-size: clamp(2.5rem, 9vw, 3.5rem); font-weight: 800; line-height: 1;
+  letter-spacing: -0.03em; color: var(--accent); }
+.verdict h2 { margin: 0.25rem 0 0; font-size: 1.25rem; }
+.trip { margin: 0; color: var(--muted); }
+.body { padding: 1.25rem; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin: 0 0 1.25rem; }
+.stat { border: 1px solid var(--edge); border-radius: 0.75rem; padding: 0.6rem 0.7rem; min-width: 0; }
+.stat span { display: block; font-size: 0.8125rem; color: var(--muted); }
+.stat strong { display: block; font-size: clamp(1.1rem, 5vw, 1.5rem); line-height: 1.2; white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+.stat.diff strong { color: var(--accent); }
+.bars { margin: 0 0 1.25rem; display: grid; gap: 0.5rem; }
+.bar { display: grid; grid-template-columns: 4.5rem 1fr; align-items: center; gap: 0.5rem;
+  font-size: 0.8125rem; color: var(--muted); }
+.track { position: relative; height: 0.75rem; border-radius: 1rem; background: var(--paper); }
+.fill { position: absolute; inset: 0 auto 0 0; border-radius: 1rem; background: var(--muted); opacity: 0.55; }
+.bar.took .fill { background: var(--accent); opacity: 1; }
+.mark { position: absolute; top: -0.3rem; bottom: -0.3rem; width: 2px; background: var(--ink); }
+.marknote { font-size: 0.8125rem; color: var(--muted); margin: 0; }
+.problem { border-left: 0.375rem solid var(--accent); }
+.problem h2 { color: var(--accent); }
+.small { font-size: 0.875rem; color: var(--muted); }
+a { color: var(--accent); }
+footer { margin-top: 2rem; font-size: 0.875rem; color: var(--muted); }
+footer p { margin: 0.35rem 0; }
 """
+# The content security policy allows no style attributes, so bar lengths are
+# classes: one per whole percent, for the fill's width and the mark's place.
+STYLE += "".join(f".w{n} {{ width: {n}%; }}\n.at{n} {{ left: {n}%; }}\n" for n in range(101))
 
 
 @dataclass(frozen=True)
@@ -113,6 +171,10 @@ def _whole_minutes(span: timedelta) -> int:
     return floor(span / MINUTE)
 
 
+def _minutes(count: int) -> str:
+    return f"{count} minute" if count == 1 else f"{count} minutes"
+
+
 def _date(day: date) -> str:
     return f"{day.day} {day:%B %Y}"
 
@@ -137,6 +199,7 @@ def _form(
     to_id: str | None,
     at: str | None,
     now: datetime,
+    heading: str = "Check a trip",
 ) -> str:
     local_now = london(now)
     # The same moment the server refuses before, which across a clock change
@@ -154,11 +217,13 @@ def _form(
         if ends
         else ""
     )
-    return f"""<form method="get" action="/">
+    return f"""<form class="card" method="get" action="/">
+<h2>{_e(heading)}</h2>
 <div class="field"><label for="line">Line</label>
 <select id="line" name="line" required>
 {line_options}
 </select></div>
+<div class="pair">
 <div class="field"><label for="from">From</label>
 <select id="from" name="from" required>
 {_options(stations, from_id)}
@@ -167,12 +232,13 @@ def _form(
 <select id="to" name="to" required>
 {_options(stations, to_id)}
 </select></div>
+</div>
 <div class="field"><label for="at">Date and time you started (London time)</label>
 <input id="at" name="at" type="datetime-local" required value="{_e(_form_value(at))}"
  min="{earliest:%Y-%m-%dT%H:%M}" max="{local_now:%Y-%m-%dT%H:%M}"></div>
 <button type="submit">Check this trip</button>
-</form>
-{ends_note}"""
+{ends_note}
+</form>"""
 
 
 def _said(result: Answer) -> str:
@@ -205,32 +271,35 @@ def _said(result: Answer) -> str:
 
 def _answer(result: Answer, now: datetime) -> str:
     asked = (
-        f"<p>You asked about {_e(result.from_station.name)} to {_e(result.to_station.name)} "
-        f"at {_asked_clock(result.asked_at)} on {_e(_day(result.asked_at, now))}.</p>"
+        f'<p class="trip">You asked about {_e(result.from_station.name)} to '
+        f"{_e(result.to_station.name)} at {_asked_clock(result.asked_at)} on "
+        f"{_e(_day(result.asked_at, now))}.</p>"
     )
-    lines = [asked]
+    lines: list[str] = []
+    figures = ""
     # Whole minutes, rounded down like the verdict, and usual shown as took
     # less the minutes late, so the figures on the page add up to the verdict.
     took = None if result.took is None else _whole_minutes(result.took)
     if result.arrived_at is not None and took is not None:
         lines.append(
             f"<p>The first train to complete the trip got there at {_clock(result.arrived_at)}, "
-            f"{took} minutes after the time you gave.</p>"
+            f"{_minutes(took)} after the time you gave.</p>"
         )
     if took is not None and result.usual is not None and result.late_minutes is not None:
         usual = took - result.late_minutes
+        figures = _figures(took, usual, result.late_minutes)
         if result.verdict == "late_15":
-            tail = f"so this was <strong>about {result.late_minutes} minutes longer than usual</strong>."
+            tail = f"so this was <strong>about {_minutes(result.late_minutes)} longer than usual</strong>."
         elif result.late_minutes <= 0:
             tail = "so this was no longer than usual."
         else:
             tail = (
-                f"so this was about {result.late_minutes} minutes longer than usual, "
+                f"so this was about {_minutes(result.late_minutes)} longer than usual, "
                 "within 15 minutes of usual."
             )
         kinds = KIND_PLURAL.get(result.day_kind or "", "days")
         lines.append(
-            f"<p>At that time of day the trip usually takes about {usual} minutes, {tail}</p>"
+            f"<p>At that time of day the trip usually takes about {_minutes(usual)}, {tail}</p>"
         )
         lines.append(
             f'<p class="small">&#8220;Usually&#8221; is the middle time of '
@@ -259,9 +328,39 @@ def _answer(result: Answer, now: datetime) -> str:
         )
     body = "\n".join(line for line in lines if line)
     return (
-        f'<section class="answer {_e(result.verdict)}" aria-labelledby="verdict">\n'
-        f'<h2 id="verdict">{_e(HEADINGS[result.verdict])}</h2>\n{body}\n</section>'
+        f'<section class="card answer {_e(result.verdict)}" aria-labelledby="verdict">\n'
+        f'<div class="verdict">\n<p class="question">{_e(QUESTION)}</p>\n'
+        f'<p class="word">{_e(WORDS[result.verdict])}</p>\n'
+        f'<h2 id="verdict">{_e(HEADINGS[result.verdict])}</h2>\n{asked}\n</div>\n'
+        f'<div class="body">\n{figures}\n{body}\n</div>\n</section>'
     )
+
+
+def _figures(took: int, usual: int, longer: int) -> str:
+    """Took, usual and the difference as tiles, and both times as bars against the 15-minute mark."""
+    if longer > 0:
+        difference = f"+{longer} min"
+    elif longer == 0:
+        difference = "None"
+    else:
+        difference = f"&#8722;{-longer} min"
+    scale = max(took, usual + 15, 1) * 1.1
+
+    def percent(minutes: int) -> int:
+        return min(100, round(max(minutes, 0) / scale * 100))
+
+    mark = f"at{percent(usual + 15)}"
+
+    return f"""<div class="stats">
+<div class="stat"><span>Took</span><strong>{took} min</strong></div>
+<div class="stat"><span>Usual</span><strong>{usual} min</strong></div>
+<div class="stat diff"><span>Difference</span><strong>{difference}</strong></div>
+</div>
+<div class="bars" aria-hidden="true">
+<div class="bar took"><span>This trip</span><div class="track"><div class="fill w{percent(took)}"></div><div class="mark {mark}"></div></div></div>
+<div class="bar"><span>Usual</span><div class="track"><div class="fill w{percent(usual)}"></div><div class="mark {mark}"></div></div></div>
+<p class="marknote">The line on each bar is 15 minutes over usual.</p>
+</div>"""
 
 
 def _problem(problem: Problem, question: dict[str, str]) -> str:
@@ -272,7 +371,7 @@ def _problem(problem: Problem, question: dict[str, str]) -> str:
             query = urlencode({**question, "at": london(reading).isoformat(timespec="minutes")})
             links.append(f'<li><a href="/?{_e(query)}">{_clock(reading)} {_zone(reading)}</a></li>')
         body += "\n<ul>\n" + "\n".join(links) + "\n</ul>"
-    return f'<section class="problem" aria-labelledby="problem">\n<h2 id="problem">Sorry</h2>\n{body}\n</section>'
+    return f'<section class="card problem" aria-labelledby="problem">\n<h2 id="problem">Sorry</h2>\n{body}\n</section>'
 
 
 def render(
@@ -295,12 +394,16 @@ def render(
     else:
         outcome = ""
     if lines:
-        form = _form(lines, line_id, stations, from_id, to_id, at, now)
+        heading = "Check another trip" if result is not None else "Check a trip"
+        form = _form(lines, line_id, stations, from_id, to_id, at, now, heading)
     elif problem is None:
         # No lines means no first load yet, not an outage: an outage always carries a problem.
-        form = f"<p>{NOTHING_LOADED}</p>"
+        form = f'<p class="card">{NOTHING_LOADED}</p>'
     else:
         form = ""
+    # The verdict sets the page's accent, so the whole page leans the way the answer does.
+    tone = result.verdict if result is not None else ("problem" if problem is not None else "")
+    body_class = f' class="v-{_e(tone)}"' if tone else ""
     return f"""<!DOCTYPE html>
 <html lang="en-GB">
 <head>
@@ -309,14 +412,17 @@ def render(
 <title>{TITLE}</title>
 <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body{body_class}>
 <main>
+<header>
+<p class="eyebrow">Tube trip checker</p>
 <h1>{TITLE}</h1>
-<p>Pick two stations on one line and the time you set off, in the last 28 days.
+<p class="lead">Pick two stations on one line and the time you set off, in the last 28 days.
 We compare how long the trip took, wait included, with how long it usually takes at that
 time of day.</p>
-{form}
+</header>
 {outcome}
+{form}
 <footer>
 <p>Powered by TfL Open Data. Not affiliated with Transport for London.</p>
 <p>No accounts or cookies. This service does not store questions or log addresses;
