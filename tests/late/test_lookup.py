@@ -468,3 +468,91 @@ def test_times_that_are_refused(conn: Conn, asked: datetime, code: str) -> None:
     with pytest.raises(Refused) as caught:
         answer(conn, LINE, STD, OXC, asked, now=NOW)
     assert (caught.value.status, caught.value.code) == (422, code)
+
+
+# ---- the edges of the rules ------------------------------------------------------------
+
+
+def test_arriving_exactly_two_hours_after_leaving_is_too_slow(conn: Conn) -> None:
+    december(conn, skip=between("08:30", "11:00"))
+    leaves = at(ASKED_DAY, "08:30")
+    add_passes(conn, "crawl", "inbound", [(STD, leaves), (OXC, leaves + timedelta(hours=2))])
+    assert ask(conn).verdict == "no_train"
+
+
+def test_arriving_a_second_inside_two_hours_counts(conn: Conn) -> None:
+    december(conn, skip=between("08:30", "11:00"))
+    leaves = at(ASKED_DAY, "08:30")
+    arrives = leaves + timedelta(hours=2, seconds=-1)
+    add_passes(conn, "crawl", "inbound", [(STD, leaves), (OXC, arrives)])
+    assert ask(conn).took == timedelta(hours=2, minutes=4, seconds=59)
+
+
+def test_a_later_pass_at_the_first_station_starts_the_trip(conn: Conn) -> None:
+    december(conn, skip=between("08:30", "10:30"))
+    # Round again inside the 90 minutes: the 09:30 pass is the trip that arrives.
+    add_passes(
+        conn,
+        "laps",
+        "inbound",
+        [
+            (STD, at(ASKED_DAY, "08:30")),
+            (STD, at(ASKED_DAY, "09:30")),
+            (OXC, at(ASKED_DAY, "09:50")),
+        ],
+    )
+    assert ask(conn).took == 85 * MINUTES
+
+
+def test_a_comparison_day_whose_window_runs_into_a_day_not_loaded_is_left_out(
+    conn: Conn,
+) -> None:
+    december(conn)
+    # 21:00 + 3 h 30 is past midnight. Each Friday's window runs into an
+    # unloaded Saturday, so the three Fridays drop out of the 13 other weekdays.
+    assert ask(conn, "21:00").compared_days == 10
+
+
+def test_the_comparison_window_is_the_56_days_before_today(conn: Conn) -> None:
+    seed_line(conn)
+    now = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)  # today is Wednesday 16 December
+    days = [
+        date(2026, 10, 20),  # 57 days before today: too old
+        date(2026, 10, 21),  # 56 days before today: counts
+        date(2026, 12, 7),
+        date(2026, 12, 8),
+        date(2026, 12, 9),
+        date(2026, 12, 10),
+        date(2026, 12, 14),  # the day asked about
+        date(2026, 12, 16),  # today: never compared
+    ]
+    for day in days:
+        regular_day(conn, day)
+    mark_days(conn, days)
+    assert ask(conn, day=date(2026, 12, 14), now=now).compared_days == 5
+
+
+def test_a_trip_possible_in_both_directions_takes_the_first_arrival(conn: Conn) -> None:
+    december(conn)
+    # As on a loop: an outbound route also runs from STD to OXC.
+    conn.execute(
+        "insert into route_stop (line_id, direction, route_ordinal, stop_sequence, station_id)"
+        " values (%s, 'outbound', 3, 1, %s), (%s, 'outbound', 3, 2, %s)",
+        (LINE, STD, LINE, OXC),
+    )
+    add_passes(
+        conn, "loop", "outbound", [(STD, at(ASKED_DAY, "08:27")), (OXC, at(ASKED_DAY, "08:42"))]
+    )
+    result = ask(conn)
+    assert result.took == 17 * MINUTES
+    assert (result.verdict, result.usual) == ("not_late_15", 25 * MINUTES)
+
+
+def test_planned_and_unplanned_runs_are_said_apart(conn: Conn) -> None:
+    december(conn)
+    works = "Part closure for engineering works."
+    add_status(
+        conn, at(ASKED_DAY, "08:00"), at(ASKED_DAY, "08:40"), "Part Closure", works, planned=True
+    )
+    add_status(conn, at(ASKED_DAY, "08:40"), at(ASKED_DAY, "09:00"), "Part Closure", works)
+    assert [s.is_planned for s in ask(conn).tfl_said] == [True, False]

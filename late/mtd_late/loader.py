@@ -49,6 +49,15 @@ def _emit(event: str, **fields: object) -> None:
     log.info(json.dumps({"event": event, **fields}, default=str))
 
 
+def _error(exc: Exception) -> dict[str, object]:
+    """What a failure log line says: the error's class and Postgres state, not its text.
+
+    The workflow log is public, and a connection error's text names the
+    database server and user.
+    """
+    return {"error": type(exc).__name__, "sqlstate": getattr(exc, "sqlstate", None)}
+
+
 def load_line(
     conn: store.Conn,
     query: Query,
@@ -80,10 +89,9 @@ def load_line(
                 is_strike=day in strikes,
                 source_commit=source_commit,
             )
-        except Exception as exc:  # one bad day must not stop the others
+        except Exception as exc:  # noqa: BLE001 - one bad day must not stop the others
             failures += 1
-            _emit("late_load_failed", line=line_id, london_date=day, error=type(exc).__name__)
-            log.exception("loading %s %s failed", line_id, day)
+            _emit("late_load_failed", line=line_id, london_date=day, **_error(exc))
             continue
         _emit(
             "late_load_day",
@@ -134,8 +142,7 @@ def run(
                 reload=reload,
                 source_commit=source_commit,
             )
-        except Exception as exc:  # the next line still gets its turn
+        except Exception as exc:  # noqa: BLE001 - the next line still gets its turn
             failures += 1
-            _emit("late_load_failed", line=line_id, error=type(exc).__name__)
-            log.exception("loading %s failed", line_id)
+            _emit("late_load_failed", line=line_id, **_error(exc))
     return failures

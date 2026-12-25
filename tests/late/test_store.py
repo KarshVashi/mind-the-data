@@ -187,3 +187,26 @@ def test_the_reader_can_read_and_do_nothing_else(pg_cluster: Cluster) -> None:
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 reader.execute(statement)
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    ["createrole", "createdb", "bypassrls", "superuser"],
+)
+def test_a_reader_that_can_do_more_is_refused(conn: Conn, attributes: str) -> None:
+    role = f"late_too_much_{attributes}"
+    conn.execute(sql.SQL("create role {} login " + attributes).format(sql.Identifier(role)))
+    with pytest.raises(ValueError, match="can do more than read"):
+        store.grant_reader(conn, role)
+
+
+def test_a_reader_that_can_write_through_a_role_is_refused(conn: Conn) -> None:
+    # As on Neon, where console roles hold neon_superuser and so pg_write_all_data.
+    conn.execute("create role late_writes_all login in role pg_write_all_data")
+    with pytest.raises(ValueError, match="can do more than read"):
+        store.grant_reader(conn, "late_writes_all")
+
+
+def test_a_reader_must_exist(conn: Conn) -> None:
+    with pytest.raises(ValueError, match="no role named"):
+        store.grant_reader(conn, "late_nobody")

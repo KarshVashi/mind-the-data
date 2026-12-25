@@ -65,9 +65,15 @@ def parse_asked_at(text: str) -> datetime:
         raise AskedTimeError(
             "bad_time", "Give a date and a time, such as 2026-12-10T08:20."
         ) from None
-    if parsed.tzinfo is not None:
-        return parsed.astimezone(UTC)
-    found = readings(parsed)
+    try:
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(UTC)
+        found = readings(parsed)
+    except OverflowError:
+        # A year 1 or 9999 time with an offset falls off the calendar in UTC.
+        raise AskedTimeError(
+            "bad_time", "Give a date and a time, such as 2026-12-10T08:20."
+        ) from None
     if not found:
         raise AskedTimeError(
             "skipped_time",

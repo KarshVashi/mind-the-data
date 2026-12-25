@@ -11,6 +11,7 @@ from mtd_pg.cluster import Cluster
 from mtd_pg.migrate import connect, create_database
 
 TEST_DATABASE = "late_test"
+READER = "late_web_reader"
 TABLES = ("station", "route_stop", "service_hours", "pass", "status", "poll_gap", "load_run")
 
 
@@ -21,6 +22,15 @@ def store_conninfo(pg_cluster: Cluster) -> str:
     with connect(conninfo, autocommit=True) as conn:
         store.migrate(conn)
     return conninfo
+
+
+@pytest.fixture(scope="session")
+def reader_conninfo(pg_cluster: Cluster, store_conninfo: str) -> str:
+    """The store as the web service sees it: a user that can only select."""
+    with connect(store_conninfo, autocommit=True) as conn:
+        conn.execute(f"create role {READER} login")
+        store.grant_reader(conn, READER)
+    return pg_cluster.conninfo(TEST_DATABASE, user=READER)
 
 
 @pytest.fixture

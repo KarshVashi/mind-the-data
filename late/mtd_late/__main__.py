@@ -2,7 +2,7 @@
 
     python -m mtd_late migrate
     python -m mtd_late grant-reader --role late_reader
-    python -m mtd_late load [--line central] [--days 3] [--reload]
+    python -m mtd_late load [--line central] [--days 56] [--reload]
     python -m mtd_late serve
 
 The database address comes from LATE_DATABASE_URL, never from an argument,
@@ -16,11 +16,16 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 
+import psycopg
+
 from mtd_late import store
 from mtd_late.londontime import london_date
 from mtd_pg.migrate import connect
 
 DEFAULT_LINES = ("central",)
+# Far above a day of one line (about 23,000 passes); reaching it means the
+# result was cut short, so the day is refused rather than loaded in part.
+ROW_LIMIT = 2_000_000
 
 
 def _conninfo() -> str:
@@ -28,6 +33,15 @@ def _conninfo() -> str:
     if not conninfo:
         raise SystemExit("set LATE_DATABASE_URL")
     return conninfo
+
+
+def _open() -> store.Conn:
+    try:
+        return connect(_conninfo(), autocommit=True)
+    except psycopg.Error as exc:
+        # The error's text names the server and the user, and the load's log
+        # is public: say only what kind of error it was.
+        raise SystemExit(f"cannot connect to the database ({type(exc).__name__})") from None
 
 
 def _source_commit() -> str:
@@ -59,16 +73,19 @@ def _load(args: argparse.Namespace) -> int:
     athena = boto3.client("athena")
 
     def query(sql: str) -> QueryResult:
-        return run_query(
+        result = run_query(
             athena,
             sql,
             workgroup=args.workgroup,
             database=args.database,
-            max_rows=2_000_000,
+            max_rows=ROW_LIMIT,
             timeout_s=600,
         )
+        if len(result.rows) >= ROW_LIMIT:
+            raise RuntimeError(f"query {result.query_id} reached {ROW_LIMIT} rows; not loaded")
+        return result
 
-    with connect(_conninfo(), autocommit=True) as conn:
+    with _open() as conn:
         failures = run(
             conn,
             query,
@@ -108,7 +125,12 @@ def main(argv: list[str] | None = None) -> int:
     grant.add_argument("--role", required=True)
     load = commands.add_parser("load", help="load recent London days from Athena")
     load.add_argument("--line", action="append", help="line id; repeat for more (default central)")
-    load.add_argument("--days", type=_days, default=3, help="how many days back to cover")
+    load.add_argument(
+        "--days",
+        type=_days,
+        default=store.KEEP_DAYS,
+        help="days back to cover: the newest 3 are always read again, the rest only if missing",
+    )
     load.add_argument("--reload", action="store_true", help="reload days already loaded")
     load.add_argument(
         "--workgroup", default=os.environ.get("DBT_ATHENA_WORKGROUP_PROD", "mind-the-data-prod")
@@ -123,12 +145,15 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
 
     if args.command == "migrate":
-        with connect(_conninfo(), autocommit=True) as conn:
+        with _open() as conn:
             print(f"applied: {', '.join(store.migrate(conn)) or 'nothing'}")
         return 0
     if args.command == "grant-reader":
-        with connect(_conninfo(), autocommit=True) as conn:
-            store.grant_reader(conn, args.role)
+        with _open() as conn:
+            try:
+                store.grant_reader(conn, args.role)
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from None
         print(f"granted read access to {args.role}")
         return 0
     if args.command == "load":

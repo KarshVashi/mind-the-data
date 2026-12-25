@@ -126,7 +126,19 @@ def test_a_bad_day_is_counted_and_the_others_still_load(
     events = [json.loads(r.message) for r in caplog.records if r.message.startswith("{")]
     days = [e for e in events if e["event"] == "late_load_day"]
     assert [e["passes"] for e in days] == [2, 2, 2, 2]
-    assert [e["london_date"] for e in events if e["event"] == "late_load_failed"] == ["2026-12-22"]
+    failed = [e for e in events if e["event"] == "late_load_failed"]
+    assert failed == [
+        {
+            "event": "late_load_failed",
+            "line": LINE,
+            "london_date": "2026-12-22",
+            "error": "RuntimeError",
+            "sqlstate": None,
+        }
+    ]
+    # Every line the load logs is one JSON object, with no error text or traceback.
+    assert all(r.message.startswith("{") for r in caplog.records)
+    assert "the query failed" not in caplog.text
 
     # The next run reads the newest three again and the missing day, not the rest.
     athena.days_read.clear()

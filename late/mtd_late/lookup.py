@@ -296,7 +296,11 @@ def tfl_said(
         if is_missing:
             not_recorded = True
             continue
-        if said and (said[-1].status, said[-1].reason) == (description, reason):
+        if said and (said[-1].status, said[-1].reason, said[-1].is_planned) == (
+            description,
+            reason,
+            is_planned,
+        ):
             said[-1] = replace(said[-1], ends_at=ends_at)
         else:
             said.append(Said(starts_at, ends_at, description, reason, is_planned))

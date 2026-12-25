@@ -65,7 +65,18 @@ def test_a_time_with_its_offset_is_that_moment(text: str, expected: datetime) ->
     assert parse_asked_at(text) == expected
 
 
-@pytest.mark.parametrize("text", ["2026-12-10", "yesterday", "2026-13-01T08:00", ""])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-12-10",
+        "yesterday",
+        "2026-13-01T08:00",
+        "",
+        # Off the calendar once turned into UTC.
+        "0001-01-01T00:00+14:00",
+        "9999-12-31T23:59-14:00",
+    ],
+)
 def test_a_bad_time_is_refused(text: str) -> None:
     with pytest.raises(AskedTimeError) as caught:
         parse_asked_at(text)
@@ -145,3 +156,9 @@ def test_the_holiday_list_runs_to_2029() -> None:
     holidays = bank_holidays()
     assert holidays_listed_through(holidays) == 2029
     assert date(2027, 3, 26) in holidays  # Good Friday 2027
+
+
+def test_the_holiday_list_covers_next_year() -> None:
+    # Fails from 1 January of the list's last year, so it is extended in time
+    # (docs/runbook.md, Late-trip checker, Bank holidays).
+    assert holidays_listed_through(bank_holidays()) > date.today().year

@@ -15,6 +15,7 @@ from psycopg.rows import TupleRow
 
 from mtd_late.gaps import collection_gaps
 from mtd_late.londontime import day_bounds
+from mtd_late.lookup import COMPARE_DAYS
 from mtd_late.source import DayData, RouteStop, Station
 from mtd_pg import migrate as pg_migrate
 
@@ -22,8 +23,21 @@ Conn = psycopg.Connection[TupleRow]
 MIGRATIONS = Path(__file__).parent / "migrations"
 # Any fixed number; only callers of this database share it.
 MIGRATION_LOCK = 22_081
-# D81 compares with the 56 London days before today.
-KEEP_DAYS = 56
+# D81 compares with the 56 London days before today, so they are all kept.
+KEEP_DAYS = COMPARE_DAYS
+# Write access through a privilege, predefined role (such as Neon's
+# neon_superuser, which holds pg_write_all_data) or role attribute.
+MORE_THAN_READ_SQL = """
+select
+    has_table_privilege(roles.rolname, 'load_run', 'insert')
+    or has_table_privilege(roles.rolname, 'pass', 'delete')
+    or roles.rolsuper
+    or roles.rolcreaterole
+    or roles.rolcreatedb
+    or roles.rolbypassrls
+from pg_roles as roles
+where roles.rolname = coalesce(%s::name, current_user)
+"""
 
 
 @dataclass(frozen=True)
@@ -37,12 +51,31 @@ def migrate(conn: Conn) -> list[str]:
     return pg_migrate.migrate(conn, MIGRATIONS, lock_id=MIGRATION_LOCK)
 
 
+def can_do_more_than_read(conn: Conn, role: str | None = None) -> bool | None:
+    """Whether a role (by default this connection's) can write the store or manage roles.
+
+    None when there is no such role.
+    """
+    row = conn.execute(MORE_THAN_READ_SQL, (role,)).fetchone()
+    return None if row is None else bool(row[0])
+
+
 def grant_reader(conn: Conn, role: str) -> None:
     """Let the web service's user read every table, now and after later migrations.
 
     Run as the writing user, which owns the tables, so the default privileges
-    cover the tables its later migrations create.
+    cover the tables its later migrations create. Refuses a role that could
+    already do more than read: on Neon, every role made in the console or
+    API is an administrator, so the reader must be made with SQL.
     """
+    more = can_do_more_than_read(conn, role)
+    if more is None:
+        raise ValueError(f"there is no role named {role}")
+    if more:
+        raise ValueError(
+            f"{role} can do more than read the store; create it with SQL, not in the "
+            "Neon console (docs/runbook.md, Late-trip checker)"
+        )
     reader = sql.Identifier(role)
     with conn.transaction():
         conn.execute(sql.SQL("grant usage on schema public to {}").format(reader))
