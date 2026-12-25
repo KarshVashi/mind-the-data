@@ -51,6 +51,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | (no number yet) | In progress | Daily build fix: timetable weekday carry-forward (D79) |
 | #89 to #93 | Draft, paused | Review desk for disruption causes; paused pending ADR-022 |
 | #94 | Open | Late-trip checker decision and the go/no-go count (ADR-022, D81) |
+| (no number yet) | Open, after #94 | Late-trip checker: store, daily load, API, page and image |
 
 ## Blockers and pending
 
@@ -67,6 +68,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
 4. Decide D81 and ADR-022 (#94). The go/no-go count on prod is recorded in ADR-022: go, on the Central line.
+5. After #94 and the late-trip checker PR merge: set up Neon, Render, the two database users, the `LATE_DATABASE_WRITE_URL` repository secret and `late.karshvashi.com`, then run the first 56-day load (runbook, "Late-trip checker"). Do the 10-trip accuracy check before telling anyone about the page.
 
 ## Upcoming dated checks
 

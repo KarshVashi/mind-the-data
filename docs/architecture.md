@@ -41,6 +41,9 @@ flowchart LR
   PW -- deploy hook --> PAGES[Cloudflare Pages build<br/>Astro, static]
   R2 --> PAGES
   PAGES --> WEB[karshvashi.com/tube/]
+
+  TD -- late-trip load --> PG[(Neon Postgres<br/>late-trip store)]
+  PG -- read-only user --> LATE[Render: late-trip checker<br/>late.karshvashi.com]
 ```
 
 ## Data flow
@@ -52,6 +55,7 @@ flowchart LR
 5. **Publish.** The same job uploads the files to a Cloudflare R2 bucket served at `data.karshvashi.com`, with per-file content types and cache headers, `league/latest.json` and `meta/index.json` last. It then calls the Cloudflare Pages deploy hook.
 6. **Open data.** On the 2nd of each month the same workflow exports the previous London month as Parquet: Athena `UNLOAD`s each dataset into the prod workgroup's results prefix, the job downloads and checks the files, writes a README (attribution, licence, columns) and a manifest with checksums, and uploads them to `open-data/{yyyy-mm}/` in R2 without a site rebuild (runbook, "Monthly open data"; D63).
 7. **Site.** The website (its own repository) fetches `meta/index.json` and the files it lists at build time, validates them, and renders static pages. If anything fails, Pages keeps serving the previous build ([site-integration.md](site-integration.md)).
+8. **Late-trip checker** (ADR-022, proposed). The last step of `transform-daily.yml` copies the newest station passes, status and collection gaps from the prod tables into a small Postgres store, one London day per transaction, keeping 56 days. A read-only service built from `late/Dockerfile` answers one trip at a time from that store ([methodology.md](methodology.md#late-trip-checker), runbook "Late-trip checker"). Nothing else reads the store, so a failed load is a warning, and the service has no AWS access.
 
 `dev` and `prod` dbt targets write to separate Glue databases and S3 prefixes, both reading the same raw data. Each target has its own Athena workgroup with an enforced per-query scan cap; the ops workgroup for health checks has a lower one.
 
@@ -99,6 +103,7 @@ A job that names a GitHub environment gets a different subject and is refused, s
 - The **TfL app key** is a SecureString in SSM. Lambdas read it at runtime; Terraform refers to it by ARN only, so it never lands in state that plan jobs can read. It is stripped from recorded test fixtures, and a pre-commit hook refuses it in committed files.
 - The **R2 token** (object read and write on one bucket) and the **Pages deploy hook URL** are GitHub secrets. Only the upload step of `publish-weekly.yml` receives their values, with the job's AWS session removed from its environment first; the gate job sees only whether each one is set. The code never prints them, including in errors.
 - The local **dev identity** is read-only, plus Athena queries in the dev workgroup.
+- The late-trip store has two users. The **writing user's address** is a repository secret that only the load step of `transform-daily.yml` receives (a repository secret because the transform role trusts no job that names an environment). The **reading user's address** is set only on the web service, and that user can select and nothing else.
 
 ### Cost guards
 
@@ -112,6 +117,8 @@ Every Athena workgroup enforces a per-query scan cap that clients cannot lift. L
 | `src/mind_the_data/analysis/` | Python reference implementation of arrival inference (the SQL's test oracle) |
 | `src/mind_the_data/publish/` | export, JSON contract, share cards, monthly open data, R2 upload |
 | `src/mind_the_data/ops/` | health checks, status report, merge gate |
+| `late/` | late-trip checker: store, daily load, web service and its `Dockerfile` (ADR-022) |
+| `pg/` | Postgres helpers shared by the tools that keep a database: local clusters, migrations |
 | `transform/` | dbt project: seeds, staging, intermediate, marts, tests |
 | `infra/bootstrap/` | state bucket, CI roles, permissions boundary (human-applied) |
 | `infra/envs/prod/`, `infra/modules/` | everything else, deployed by `infra.yml` |
