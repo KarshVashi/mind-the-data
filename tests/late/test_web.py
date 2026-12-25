@@ -288,6 +288,40 @@ def test_the_page_says_when_the_database_is_down() -> None:
     assert response.headers["cache-control"] == NO_STORE["Cache-Control"]
 
 
+def test_an_empty_store_says_nothing_is_loaded_yet() -> None:
+    html = page.render(now=NOW)
+    assert page.NOTHING_LOADED in html
+    assert "<form" not in html
+
+
+def test_before_the_first_load_the_page_and_health_answer(conn: Conn, reader_conninfo: str) -> None:
+    empty = create_app(reader_conninfo, now=lambda: NOW)
+    response = get(empty, "/")
+    assert response.status_code == 200
+    assert page.NOTHING_LOADED in response.text
+    assert response.headers["cache-control"] == NO_STORE["Cache-Control"]
+    health = get(empty, "/health")
+    assert health.json() == {"status": "ok", "database": "ok", "last_day_loaded": {}}
+
+
+def test_a_question_before_the_first_load_gets_an_answer_not_the_notice(
+    conn: Conn, reader_conninfo: str
+) -> None:
+    response = get(create_app(reader_conninfo, now=lambda: NOW), "/", trip())
+    assert page.NOTHING_LOADED not in response.text
+
+
+def test_a_down_database_is_not_reported_as_an_empty_store() -> None:
+    html = get(down(), "/", trip()).text
+    assert page.NOTHING_LOADED not in html
+
+
+def test_a_loaded_store_shows_the_form_not_the_notice(app: FastAPI) -> None:
+    html = get(app, "/").text
+    assert "<form" in html
+    assert page.NOTHING_LOADED not in html
+
+
 def test_the_style_sheet() -> None:
     response = get(create_app(None), "/style.css")
     assert response.headers["content-type"].startswith("text/css")

@@ -16,6 +16,7 @@ from mtd_late.londontime import london, readings
 from mtd_late.lookup import ASK_BACK, KIND_PLURAL, MINUTE, Answer, StationInfo, message
 
 TITLE = "Was my train really late?"
+NOTHING_LOADED = "No days are loaded yet, so there are no stations to pick. Check back later."
 REFUNDS_URL = "https://tfl.gov.uk/how-to-pay/refunds"
 METHOD_URL = (
     "https://github.com/KarshVashi/mind-the-data/blob/main/docs/methodology.md#late-trip-checker"
@@ -293,7 +294,13 @@ def render(
         outcome = _answer(result, now)
     else:
         outcome = ""
-    form = _form(lines, line_id, stations, from_id, to_id, at, now) if lines else ""
+    if lines:
+        form = _form(lines, line_id, stations, from_id, to_id, at, now)
+    elif problem is None:
+        # No lines means no first load yet, not an outage: an outage always carries a problem.
+        form = f"<p>{NOTHING_LOADED}</p>"
+    else:
+        form = ""
     return f"""<!DOCTYPE html>
 <html lang="en-GB">
 <head>
