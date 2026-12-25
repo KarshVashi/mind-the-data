@@ -52,7 +52,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | #89 to #93 | Draft, paused | Review desk for disruption causes; paused pending ADR-022 |
-| (this branch) | Open | Late-trip checker go-live fixes: tests on Postgres 18, a notice before the first load |
+| #96 | Open | Late-trip checker go-live fixes: tests on Postgres 18, a notice before the first load |
 
 ## Blockers and pending
 
