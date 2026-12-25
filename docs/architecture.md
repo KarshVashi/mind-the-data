@@ -103,7 +103,7 @@ A job that names a GitHub environment gets a different subject and is refused, s
 - The **TfL app key** is a SecureString in SSM. Lambdas read it at runtime; Terraform refers to it by ARN only, so it never lands in state that plan jobs can read. It is stripped from recorded test fixtures, and a pre-commit hook refuses it in committed files.
 - The **R2 token** (object read and write on one bucket) and the **Pages deploy hook URL** are GitHub secrets. Only the upload step of `publish-weekly.yml` receives their values, with the job's AWS session removed from its environment first; the gate job sees only whether each one is set. The code never prints them, including in errors.
 - The local **dev identity** is read-only, plus Athena queries in the dev workgroup.
-- The late-trip store has two users. The **writing user's address** is a repository secret that only the load step of `transform-daily.yml` receives (a repository secret because the transform role trusts no job that names an environment). The **reading user's address** is set only on the web service, and that user can select and nothing else.
+- The late-trip store has two users. The **writing user's address** is a repository secret that only the load step of `transform-daily.yml` receives (a repository secret because the transform role trusts no job that names an environment). The **reading user's address** is set only on the web service, and that user can select and nothing else: `grant-reader` refuses a user that can do more, and the service's `/health` says `unsafe` if its user ever can. Both addresses are direct ones, not Neon's pooled ones.
 
 ### Cost guards
 

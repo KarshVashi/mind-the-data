@@ -487,9 +487,9 @@ The weights for the status codes the plan names, and the time-band weights, are 
 ### The answer
 
 - **The trip.** Two stations on one line and the time you set off, in London time. The trip must be direct: one of the line's routes lists the first station before the second. Trips that start or end at an end of the line are refused for now, because a train starting there sits on the boards before it leaves, and one finishing there carries no direction, so the boards give no usable time.
-- **Took.** From the time you asked to the arrival at the second station of the first train that left the first station within 90 minutes and reached the second within 2 hours of leaving, wait included. A train that came back to the first station before arriving started a new trip there, so its earlier pass does not count.
+- **Took.** From the time you asked to the earliest arrival at the second station by a train that left the first station within 90 minutes of that time and reached the second within 2 hours of leaving, wait included. A train that came back to the first station before arriving started a new trip there, so its earlier pass does not count.
 - **Usual.** The middle (median) of the same measure, from the same London clock time, on the other days of the same kind (weekdays, Saturdays or Sundays, with bank holidays counted as Sundays) among the 56 London days before today. A day counts only if a train made the trip, data was collected all the way, it was not a strike day, and the clock time happened exactly once that day. At least 5 such days are needed.
-- **Late by 15 minutes or more** when took minus usual, rounded down to whole minutes, is 15 or more. The page shows those same whole minutes.
+- **Late by 15 minutes or more** when took minus usual, rounded down to whole minutes, is 15 or more. The page shows took in whole minutes, rounded down, and usual as took less that difference, so its figures add up to the verdict.
 - **What TfL said** at the time is quoted as it was said, and marked where it was not recorded.
 
 ### When it cannot say
@@ -512,7 +512,7 @@ Otherwise, if no train made the trip, the answer is **no train seen**, which doe
 - **Strike days** get an answer, with a note, and are never used as comparison days (`held`, `announced` and `outcome_unknown` in the industrial action seed, D60).
 - **Clock changes.** Times are compared by the London clock. In the hour repeated in October you pick which of the two you meant; a time in the hour skipped in March is refused. A comparison day on which the clock time did not happen exactly once is left out.
 - **Not a refund decision.** TfL decides refunds and does not refund delays it says were outside its control. The page says so and links to TfL's refunds page; it never says a refund is owed.
-- **Privacy.** No accounts or cookies, and questions are not stored. The service logs the route template, the status, the time taken and the verdict of each request, never the stations, the time asked about or the address it came from.
+- **Privacy.** No accounts or cookies, and questions are not stored. The service logs the route template, the status, the time taken and the verdict of each request, never the stations, the time asked about or the address it came from. Its host may keep request logs of its own, which the service does not control.
 
 ## Licence
 
