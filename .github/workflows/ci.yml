@@ -55,3 +55,78 @@ jobs:
           # requests avoid the anonymous rate limit.
           GITHUB_TOKEN: ${{ github.token }}
         run: make check
+
+  # The late-trip checker's image (ADR-022): it builds, runs as a non-root
+  # user, sets up a fresh database through the read and write users, and
+  # answers /health and the page. Nothing is pushed anywhere.
+  late-image:
+    name: late-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: build
+        run: docker build --file late/Dockerfile --tag mtd-late:ci .
+
+      - name: runs as a non-root user
+        run: |
+          uid=$(docker run --rm mtd-late:ci id -u)
+          echo "runs as uid $uid"
+          test "$uid" != "0"
+
+      # The runner's own Postgres, with a writer that owns the database and
+      # a reader for the service, as in production (docs/runbook.md).
+      - name: database
+        run: |
+          writer=$(openssl rand -hex 24)
+          reader=$(openssl rand -hex 24)
+          echo "::add-mask::$writer"
+          echo "::add-mask::$reader"
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql --quiet -v ON_ERROR_STOP=1 <<SQL
+          create role late_writer login password '$writer';
+          create role late_reader login password '$reader';
+          create database late owner late_writer;
+          SQL
+          {
+            echo "WRITE_URL=postgresql://late_writer:$writer@127.0.0.1:5432/late"
+            echo "READ_URL=postgresql://late_reader:$reader@127.0.0.1:5432/late"
+          } >> "$GITHUB_ENV"
+
+      - name: migrate and grant
+        run: |
+          LATE_DATABASE_URL="$WRITE_URL" docker run --rm --network host --env LATE_DATABASE_URL mtd-late:ci python -m mtd_late migrate
+          LATE_DATABASE_URL="$WRITE_URL" docker run --rm --network host --env LATE_DATABASE_URL mtd-late:ci python -m mtd_late grant-reader --role late_reader
+
+      - name: the reader cannot write
+        run: |
+          # It can connect and read, so the refusals below are about writing.
+          psql "$READ_URL" --quiet --no-psqlrc -v ON_ERROR_STOP=1 -c "select count(*) from load_run"
+          for statement in "insert into load_run (line_id, london_date, day_kind, is_strike, passes, status_intervals, poll_gaps, source_commit) values ('x', '2026-12-01', 'weekday', false, 0, 0, 0, 'x')" "delete from station" "create table mine (id integer)"; do
+            if psql "$READ_URL" --quiet --no-psqlrc -v ON_ERROR_STOP=1 -c "$statement" 2>/dev/null; then
+              echo "::error title=Reader can write::late_reader ran: $statement"
+              exit 1
+            fi
+          done
+          echo "late_reader was refused every write"
+
+      - name: health and page
+        run: |
+          LATE_DATABASE_URL="$READ_URL" docker run --detach --name late --network host --env LATE_DATABASE_URL --env PORT=8000 mtd-late:ci
+          for _ in $(seq 1 30); do
+            if curl --silent --fail --output /dev/null http://127.0.0.1:8000/live; then
+              break
+            fi
+            sleep 1
+          done
+          curl --silent --show-error --fail http://127.0.0.1:8000/health
+          echo
+          curl --silent --show-error --fail --output page.html http://127.0.0.1:8000/
+          grep --quiet "Powered by TfL Open Data" page.html
+
+      - name: service log
+        if: ${{ always() }}
+        run: docker logs late 2>&1 || true

@@ -845,6 +845,56 @@ The staging models merge those days, the windowed models replace them, and the t
 
 ---
 
+## Late-trip checker
+
+"Was my train really late?" (ADR-022, D81) has three parts, none of which the collector or the league depends on:
+
+- **The store**, a small Postgres database (Neon, free plan). It holds the Central line's stations, routes and service hours, and for each of the last 56 London days its station passes, TfL's status and the collection gaps. At about 23,000 passes a day that is roughly 230 MB, measured at 181 bytes a pass with its index on two weeks of dev data.
+- **The daily load**, the last step of `transform-daily.yml`. After a station build that succeeded, it reads the newest days from the prod tables through Athena (as the transform role) and writes them to the store, one transaction per day. It always rereads the newest 3 days, fills any missing day within the last 56, and drops older ones. If it fails, the run shows a warning and nothing else changes. Its log has one JSON line per day (`late_load_day`, with counts and timings) and one per line (`late_load_line`).
+- **The web service**, the image built from `late/Dockerfile` (Render, free plan), at `late.karshvashi.com`. It reads the store as a user that can only select, with a 2-second limit on each statement, and has no AWS access. `GET /live` answers without touching the database, for Render's health check. `GET /health` says whether the database answers, whether the service's user can only read, and the last day loaded.
+
+The database addresses (one for the writing user, one for the reading user) are passwords. Keep them in the password manager, and type them only into the Neon, Render and GitHub settings pages or your own shell. Never paste them into a chat, an issue or a commit.
+
+### Setting it up (owner only)
+
+1. **Neon.** Create a project with a database called `late`, in a European region, and a role called `late_writer` that owns it. Copy its direct connection string (no `-pooler` in the host name), with `sslmode=require`, into the password manager. Use direct addresses for both users: migrations need a direct connection, and neither user opens enough connections to need the pooler.
+2. **Tables and the reading user.** Make the reading user with SQL, never in the Neon console: Neon makes every role created in its console or API an administrator, and `grant-reader` refuses a user that can do more than read. Neon also refuses a password set with psql's `\password`, which sends it hashed. First make a password for `late_reader` in the password manager: at least 24 random letters and digits. Neon wants at least 60 bits of entropy, and without symbols the password goes into an address without escaping. Then, in your own shell, from the repository root, with `psql` 15 or later:
+
+   ```sh
+   read -rs LATE_DATABASE_URL     # paste the late_writer address, then Enter
+   read -rs LATE_READER_PASSWORD  # paste the late_reader password, then Enter
+   export LATE_DATABASE_URL LATE_READER_PASSWORD
+   uv run --locked python -m mtd_late migrate
+   psql "$LATE_DATABASE_URL" <<'SQL'
+   \getenv pw LATE_READER_PASSWORD
+   create role late_reader login password :'pw';
+   SQL
+   uv run --locked python -m mtd_late grant-reader --role late_reader
+   unset LATE_DATABASE_URL LATE_READER_PASSWORD
+   ```
+
+   Run all of it as `late_writer`, which owns the tables, so the grant also covers tables that later migrations add. The reading user's address is the writer's with `late_writer` and its password replaced by `late_reader` and its password. Keep it in the password manager too.
+3. **GitHub.** Add a **repository** secret (Settings, Secrets and variables, Actions) called `LATE_DATABASE_WRITE_URL` with the `late_writer` address. It must not be an environment secret: the transform role trusts no job that names an environment, so the job cannot use one.
+4. **Render.** Create a web service from this repository with the Docker runtime: Dockerfile path `late/Dockerfile`, build context the repository root, health check path `/live`, deploying from `main` only. Set one environment variable, `LATE_DATABASE_URL`, to the `late_reader` address. The service listens on Render's `PORT`. Under build filters, include only `late/**`, `pg/**`, `pyproject.toml`, `uv.lock` and `.dockerignore`, so a merge that leaves the image alone does not redeploy it. The health check must be `/live`, not `/health`: Render checks every few seconds and restarts the service after a minute of failures, so `/health` would keep the free database awake and restart the service whenever the database is asleep.
+5. **DNS.** Add `late.karshvashi.com` as a custom domain on the Render service, then add the CNAME record Render shows in Cloudflare DNS.
+6. **First load.** Each scheduled run of `transform-daily` loads every missing day of the last 56 that the station models hold, so the first run after step 3 fills the store. To fill it sooner, run `transform-daily` by hand (Actions, transform-daily, Run workflow). The load step stops after 20 minutes; if it stops before the oldest day, the next run carries on, skipping the days already loaded.
+7. **Check.** `https://late.karshvashi.com/health` should show `"status": "ok"`, `"database": "ok"` and yesterday's date for `central`. `"unsafe"` means the service's user can do more than read: check that Render's `LATE_DATABASE_URL` holds the `late_reader` address, not the writer's, and that `late_reader` was made as in step 2. Then do the 10-trip accuracy check (ADR-022) before telling anyone about the page.
+
+### Day to day
+
+- **A load failed.** Read the step's log. The next scheduled run fills any missing day within the last 56, so a one-off failure needs nothing. To fill the days at once, run `transform-daily` by hand.
+- **The station models were fixed.** Days already loaded are only reread for the newest 3. Run `transform-daily` by hand with `late_reload` ticked and `late_days` covering the fixed days (the default, 56, covers them all).
+- **`/health` says `unsafe`.** The service's user can do more than read, most likely because Render's `LATE_DATABASE_URL` holds the writer's address. The page keeps answering, in read-only transactions, but set the variable to the `late_reader` address the same day.
+- **The page says it cannot reach its database.** A free Neon database sleeps when idle and the service retries once, so a first request can be slow. If it persists, check the Neon project and the `LATE_DATABASE_URL` variable on Render.
+- **Changing a password.** Reset the role's password in Neon, then update `LATE_DATABASE_WRITE_URL` (writer) or Render's `LATE_DATABASE_URL` (reader) and redeploy the service.
+- **Bank holidays.** `late/mtd_late/data/bank_holidays.csv` lists England and Wales bank holidays from gov.uk to the end of 2029. The load logs `late_holidays_run_out` once it loads a day past the list: add the next year's dates from `https://www.gov.uk/bank-holidays.json`.
+
+### Switching it off
+
+Suspend the Render service, then delete the `LATE_DATABASE_WRITE_URL` secret: the load step then skips with a notice. Deleting the Neon project removes the data; everything in it can be loaded again from prod.
+
+---
+
 ## Ops workflows
 
 Scheduled checks that answer "is the collector healthy?" without anyone asking. Both run read-only as the `mtd-ci-observer` role, created by the bootstrap. The role trusts these two workflow files by name, so don't rename them.

@@ -1,0 +1,352 @@
+"""The read-only web service: /live, /health, /lines/{line}/stations, /trips and the page.
+
+It reads one small database through a read-only user, in read-only
+transactions with a 2-second statement limit, and has no AWS access at all
+(ADR-022). It logs one JSON line per request, with no IP address and no
+question.
+"""
+
+import json
+import logging
+import time
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated
+
+import psycopg
+from fastapi import FastAPI, Path, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from psycopg.rows import TupleRow
+from starlette.middleware.base import RequestResponseEndpoint
+
+from mtd_late.londontime import AskedTimeError, london, parse_asked_at
+from mtd_late.lookup import Answer, Refused, Said, StationInfo, answer, line_stations, message
+from mtd_late.page import STYLE, Problem, render
+from mtd_late.store import can_do_more_than_read
+from mtd_pg.migrate import connect
+
+log = logging.getLogger("mtd_late.web")
+
+Conn = psycopg.Connection[TupleRow]
+STATEMENT_TIMEOUT = "2s"
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; "
+        "frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    # Questions travel in the query string; never pass them on to TfL's site.
+    "Referrer-Policy": "no-referrer",
+}
+NO_STORE = {"Cache-Control": "no-store"}
+# An answer about a finished day rarely changes; "usual" moves once a day.
+SETTLED = {"Cache-Control": "public, max-age=3600"}
+BRIEF = {"Cache-Control": "public, max-age=300"}
+UNAVAILABLE = (
+    "The checker cannot reach its database just now. It may be waking up: try again in a minute."
+)
+
+
+class Unavailable(Exception):
+    """The database cannot be reached or did not answer in time."""
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Database:
+    def __init__(
+        self,
+        conninfo: str | None,
+        *,
+        retry_delay: float = 1.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.conninfo = conninfo
+        self.retry_delay = retry_delay
+        self.sleep = sleep
+
+    def _connect(self) -> Conn:
+        if not self.conninfo:
+            raise Unavailable("no database configured")
+        # The free database sleeps when idle, so the first connection after a
+        # quiet spell can fail while it wakes: try once more.
+        try:
+            return connect(self.conninfo, autocommit=True)
+        except psycopg.OperationalError:
+            self.sleep(self.retry_delay)
+        except psycopg.Error as exc:  # a malformed address: retrying cannot help
+            raise Unavailable(type(exc).__name__) from exc
+        try:
+            return connect(self.conninfo, autocommit=True)
+        except psycopg.Error as exc:
+            raise Unavailable(type(exc).__name__) from exc
+
+    @contextmanager
+    def reading(self) -> Iterator[Conn]:
+        conn = self._connect()
+        try:
+            with conn.transaction():
+                conn.execute("set transaction read only")
+                conn.execute(f"set local statement_timeout = '{STATEMENT_TIMEOUT}'")
+                yield conn
+        except psycopg.Error as exc:
+            raise Unavailable(type(exc).__name__) from exc
+        finally:
+            conn.close()
+
+
+def _iso(moment: datetime | None) -> str | None:
+    if moment is None:
+        return None
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _day(day: date | None) -> str | None:
+    return None if day is None else day.isoformat()
+
+
+def _minutes(span: timedelta | None) -> float | None:
+    return None if span is None else round(span.total_seconds() / 60, 1)
+
+
+def _station(station: StationInfo) -> dict[str, object]:
+    return {
+        "id": station.station_id,
+        "name": station.name,
+        "is_terminus": station.is_terminus,
+        "line_order": station.line_order,
+    }
+
+
+def _said(said: Said) -> dict[str, object]:
+    return {
+        "from": _iso(said.starts_at),
+        "to": _iso(said.ends_at),
+        "status": said.status,
+        "reason": said.reason,
+        "planned": said.is_planned,
+    }
+
+
+def answer_json(result: Answer) -> dict[str, object]:
+    return {
+        "line": result.line_id,
+        "from": {"id": result.from_station.station_id, "name": result.from_station.name},
+        "to": {"id": result.to_station.station_id, "name": result.to_station.name},
+        "asked_at": _iso(result.asked_at),
+        "asked_at_london": london(result.asked_at).isoformat(timespec="minutes"),
+        "verdict": result.verdict,
+        "reason": result.reason,
+        "message": message(result),
+        "took_minutes": _minutes(result.took),
+        "usual_minutes": _minutes(result.usual),
+        "compared_days": result.compared_days,
+        "late_minutes": result.late_minutes,
+        "arrived_at": _iso(result.arrived_at),
+        "tfl_said": [_said(s) for s in result.tfl_said],
+        "status_not_recorded": result.status_not_recorded,
+        "strike_day": result.strike_day,
+        "data_to": _day(result.data_to),
+    }
+
+
+def _cache_for(result: Answer) -> dict[str, str]:
+    return BRIEF if result.verdict == "not_known" else SETTLED
+
+
+def _refused(exc: Refused) -> JSONResponse:
+    return JSONResponse(
+        {"detail": {"code": exc.code, "message": exc.message}},
+        status_code=exc.status,
+        headers=BRIEF,
+    )
+
+
+def _bad_time(exc: AskedTimeError) -> JSONResponse:
+    detail: dict[str, object] = {"code": exc.code, "message": exc.message}
+    if exc.readings:
+        detail["readings"] = [london(r).isoformat(timespec="minutes") for r in exc.readings]
+    return JSONResponse({"detail": detail}, status_code=422, headers=BRIEF)
+
+
+def _lines(conn: Conn) -> list[str]:
+    rows = conn.execute("select distinct line_id from station order by line_id").fetchall()
+    return [str(r[0]) for r in rows]
+
+
+def create_app(
+    conninfo: str | None,
+    *,
+    now: Callable[[], datetime] = utc_now,
+    retry_delay: float = 1.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> FastAPI:
+    db = Database(conninfo, retry_delay=retry_delay, sleep=sleep)
+    # No generated docs: they would load script from elsewhere.
+    app = FastAPI(
+        title="Was my train really late?", docs_url=None, redoc_url=None, openapi_url=None
+    )
+
+    @app.middleware("http")
+    async def headers_and_log(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        started = time.perf_counter()
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        route = request.scope.get("route")
+        log.info(
+            json.dumps(
+                {
+                    "event": "request",
+                    "route": getattr(route, "path", "unmatched"),
+                    "status": response.status_code,
+                    "ms": round((time.perf_counter() - started) * 1000),
+                    "verdict": request.scope.get("state", {}).get("verdict"),
+                }
+            )
+        )
+        return response
+
+    # For the host's health check: the process answers, without waking the
+    # database (which may be asleep or out of free compute).
+    @app.get("/live")
+    def live() -> JSONResponse:
+        return JSONResponse({"status": "ok"}, headers=NO_STORE)
+
+    # For people: the database answers, through a user that can only read,
+    # and the last day loaded for each line.
+    @app.get("/health")
+    def health() -> JSONResponse:
+        try:
+            with db.reading() as conn:
+                more = can_do_more_than_read(conn)
+                rows = conn.execute(
+                    "select line_id, max(london_date) from load_run group by line_id order by 1"
+                ).fetchall()
+        except Unavailable:
+            return JSONResponse(
+                {"status": "unavailable", "database": "unreachable"},
+                status_code=503,
+                headers=NO_STORE,
+            )
+        if more is not False:
+            return JSONResponse(
+                {
+                    "status": "unsafe",
+                    "database": "ok",
+                    "detail": "The service's database user can do more than read "
+                    "(docs/runbook.md, Late-trip checker).",
+                },
+                status_code=503,
+                headers=NO_STORE,
+            )
+        return JSONResponse(
+            {
+                "status": "ok",
+                "database": "ok",
+                "last_day_loaded": {str(r[0]): r[1].isoformat() for r in rows},
+            },
+            headers=NO_STORE,
+        )
+
+    @app.get("/lines/{line_id}/stations")
+    def stations(line_id: Annotated[str, Path(max_length=40)]) -> JSONResponse:
+        try:
+            with db.reading() as conn:
+                found = line_stations(conn, line_id)
+        except Refused as exc:
+            return _refused(exc)
+        except Unavailable:
+            return JSONResponse(
+                {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
+            )
+        return JSONResponse(
+            {"line": line_id, "stations": [_station(s) for s in found]}, headers=SETTLED
+        )
+
+    @app.get("/trips")
+    def trips(
+        request: Request,
+        line: Annotated[str, Query(max_length=40)],
+        from_id: Annotated[str, Query(alias="from", max_length=40)],
+        to: Annotated[str, Query(max_length=40)],
+        at: Annotated[str, Query(max_length=40)],
+    ) -> JSONResponse:
+        try:
+            asked_at = parse_asked_at(at)
+        except AskedTimeError as exc:
+            return _bad_time(exc)
+        try:
+            with db.reading() as conn:
+                result = answer(conn, line, from_id, to, asked_at, now=now())
+        except Refused as exc:
+            return _refused(exc)
+        except Unavailable:
+            return JSONResponse(
+                {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
+            )
+        request.state.verdict = result.verdict
+        return JSONResponse(answer_json(result), headers=_cache_for(result))
+
+    @app.get("/", response_class=HTMLResponse)
+    def index(
+        request: Request,
+        line: Annotated[str | None, Query(max_length=40)] = None,
+        from_id: Annotated[str | None, Query(alias="from", max_length=40)] = None,
+        to: Annotated[str | None, Query(max_length=40)] = None,
+        at: Annotated[str | None, Query(max_length=40)] = None,
+    ) -> HTMLResponse:
+        moment = now()
+        from_id, to, at = from_id or None, to or None, at or None
+        lines: list[str] = []
+        line_id: str | None = None
+        found: Sequence[StationInfo] = ()
+        result: Answer | None = None
+        problem: Problem | None = None
+        status, headers = 200, BRIEF
+        try:
+            with db.reading() as conn:
+                lines = _lines(conn)
+                line_id = line if line in lines else (lines[0] if lines else None)
+                if line_id is not None:
+                    found = line_stations(conn, line_id)
+                if from_id and to and at:
+                    try:
+                        asked_at = parse_asked_at(at)
+                        result = answer(
+                            conn, line or line_id or "", from_id, to, asked_at, now=moment
+                        )
+                    except AskedTimeError as exc:
+                        status, problem = 422, Problem(exc.message, exc.readings)
+                    except Refused as exc:
+                        status, problem = exc.status, Problem(exc.message)
+                    else:
+                        headers = _cache_for(result)
+                        request.state.verdict = result.verdict
+                elif from_id or to or at:
+                    problem = Problem("Pick both stations and a time.")
+        except Unavailable:
+            status, headers, result, problem = 503, NO_STORE, None, Problem(UNAVAILABLE)
+        html = render(
+            now=moment,
+            lines=lines,
+            line_id=line_id,
+            stations=found,
+            from_id=from_id,
+            to_id=to,
+            at=at,
+            result=result,
+            problem=problem,
+        )
+        return HTMLResponse(html, status_code=status, headers=headers)
+
+    @app.get("/style.css")
+    def style() -> Response:
+        return Response(
+            STYLE, media_type="text/css", headers={"Cache-Control": "public, max-age=86400"}
+        )
+
+    return app

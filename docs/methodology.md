@@ -470,6 +470,7 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D74 | Disruption causes as TfL names them, not root causes (not published) | declared (pending) |
 | D75 | Board dropouts: a train seen either side of a station but not at it | station views, not published (pending) |
 | D79 | A timetable that drops weekdays keeps the earlier schedule for them | measured, stations (decided) |
+| [ADR-022](adr/022-late-trip-checker.md), D81 | Late-trip checker: which trips, what took and usual mean, when it cannot say | late-trip checker (proposed) |
 | [ADR-015](adr/015-divisions-seed-from-two-weeks.md), D56 | Divisions seeded from two weeks, provisional | declared, publishing (decided) |
 | D57 | Division size, monthly measure, promotion and relegation | declared, publishing (decided) |
 | D58 | Season table, April to March | declared, publishing (decided) |
@@ -478,6 +479,40 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D61 | Sensitivity weight sets | declared, publishing (decided) |
 
 The weights for the status codes the plan names, and the time-band weights, are the build plan's values. D16 adds Service Closed to the weights, and D21 decides how the bands map onto calendar days. Sensitivity under three alternative weight sets is reported each week in `meta/methodology.json` (see Sensitivity above, D61).
+
+## Late-trip checker
+
+**Status: proposed (ADR-022, D81).** "Was my train really late?" answers one question about one trip in the last 28 days: took longer than usual by 15 minutes or more, or not. It reads the station passes the station views are built from (M8) and infers nothing of its own. The first version covers the Central line only.
+
+### The answer
+
+- **The trip.** Two stations on one line and the time you set off, in London time. The trip must be direct: one of the line's routes lists the first station before the second. Trips that start or end at an end of the line are refused for now, because a train starting there sits on the boards before it leaves, and one finishing there carries no direction, so the boards give no usable time.
+- **Took.** From the time you asked to the earliest arrival at the second station by a train that left the first station within 90 minutes of that time and reached the second within 2 hours of leaving, wait included. A train that came back to the first station before arriving started a new trip there, so its earlier pass does not count.
+- **Usual.** The middle (median) of the same measure, from the same London clock time, on the other days of the same kind (weekdays, Saturdays or Sundays, with bank holidays counted as Sundays) among the 56 London days before today. A day counts only if a train made the trip, data was collected all the way, it was not a strike day, and the clock time happened exactly once that day. At least 5 such days are needed.
+- **Late by 15 minutes or more** when took minus usual, rounded down to whole minutes, is 15 or more. The page shows took in whole minutes, rounded down, and usual as took less that difference, so its figures add up to the verdict.
+- **What TfL said** at the time is quoted as it was said, and marked where it was not recorded.
+
+### When it cannot say
+
+The answer is **not known**, never on time, when:
+
+1. the day asked about, or the day 3 hours 30 minutes later, has not been loaded;
+2. the line was not scheduled to run at that time (the scheduled hours of `line_operating_hours`, with the previous day's late running);
+3. collection had a gap, two successful polls of the line's boards more than 150 seconds apart, at any point from the time asked to the arrival (or to 3 hours 30 minutes later if no train arrived);
+4. fewer than 5 days could be compared.
+
+Otherwise, if no train made the trip, the answer is **no train seen**, which does not prove none ran (see below).
+
+### Limits
+
+- **Times are estimates.** A pass time is TfL's expected arrival at the train's last sighting on the boards, not an observed arrival, so took and usual are good to about a minute.
+- **Boards are not a train register.** A train the boards never showed cannot be seen, so "no train seen" can also mean the boards dropped a train that ran (D75).
+- **Usual is only as good as the days behind it.** A disruption on several comparison days at the same time raises usual and hides lateness; strike days are left out, other disruptions are not.
+- **Bank holidays** count as Sundays for usual, while the scheduled hours follow the weekday (as the line view does, D17).
+- **Strike days** get an answer, with a note, and are never used as comparison days (`held`, `announced` and `outcome_unknown` in the industrial action seed, D60).
+- **Clock changes.** Times are compared by the London clock. In the hour repeated in October you pick which of the two you meant; a time in the hour skipped in March is refused. A comparison day on which the clock time did not happen exactly once is left out.
+- **Not a refund decision.** TfL decides refunds and does not refund delays it says were outside its control. The page says so and links to TfL's refunds page; it never says a refund is owed.
+- **Privacy.** No accounts or cookies, and questions are not stored. The service logs the route template, the status, the time taken and the verdict of each request, never the stations, the time asked about or the address it came from. Its host may keep request logs of its own, which the service does not control.
 
 ## Licence
 

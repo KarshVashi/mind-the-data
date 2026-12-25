@@ -3,13 +3,17 @@
 Real HTTP transports are disabled, so a test that forgets to inject a fake
 transport fails loudly instead of calling the live TfL API. AWS credentials
 and config are replaced with dummies, so a test that forgets moto cannot use
-a developer's real account.
+a developer's real account. Tests that need Postgres ask for `pg_cluster`, a
+throwaway cluster on a private socket, started once per session.
 """
 
 from collections.abc import Iterator
 
 import httpx
 import pytest
+
+from mtd_pg.cluster import Cluster
+from mtd_pg.testing import throwaway_cluster
 
 
 @pytest.fixture(autouse=True)
@@ -37,3 +41,10 @@ def _fake_aws(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("AWS_CONFIG_FILE", "/dev/null")
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
     yield
+
+
+@pytest.fixture(scope="session")
+def pg_cluster(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Cluster]:
+    """A throwaway Postgres cluster on a private socket, for the tests that ask for one."""
+    with throwaway_cluster(tmp_path_factory.mktemp("pg")) as cluster:
+        yield cluster

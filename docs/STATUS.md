@@ -38,19 +38,20 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | #56 | v2 data uses: step-free outages, disruption causes, countdown drift, run times, contracts, board dropouts (D71 to D75) |
 | #64 | Ops: load the schema version without jsonschema |
 | #68 | Lint the monthly divisions loop past one month |
+| #71 | Daily build fix: timetable weekday carry-forward (D79) |
+| #66 | Station, journey and step-free files behind flags |
+| #94 | Late-trip checker decision and the go/no-go count (ADR-022 and D81, merged as proposed) |
 | #38, #39, #59, #65 | Dependency bumps |
 
 ## Open PRs
 
 | PR | State | What |
 | --- | --- | --- |
-| #66 | Draft | Station, journey and step-free files behind flags |
 | #53 | Draft | Collect lifts, live busyness, BikePoint and status ahead (ADR-019) |
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
-| (no number yet) | In progress | Daily build fix: timetable weekday carry-forward (D79) |
 | #89 to #93 | Draft, paused | Review desk for disruption causes; paused pending ADR-022 |
-| #94 | Open | Late-trip checker decision and the go/no-go count (ADR-022, D81) |
+| #95 | Open | Late-trip checker: store, daily load, API, page and image |
 
 ## Blockers and pending
 
@@ -66,7 +67,8 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 1. Set `OPEN_DATA_ENABLED` when you want the monthly open data to go out (runbook, "Monthly open data"); the November run is waiting.
 2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
-4. Decide D81 and ADR-022 (#94). The go/no-go count on prod is recorded in ADR-022: go, on the Central line.
+4. Decide D81 and ADR-022, merged as proposed in #94. The go/no-go count on prod is recorded in ADR-022: go, on the Central line.
+5. After #95 merges: set up Neon, Render, the two database users, the `LATE_DATABASE_WRITE_URL` repository secret and `late.karshvashi.com` (runbook, "Late-trip checker"). The next scheduled `transform-daily` then fills the store. Do the 10-trip accuracy check before telling anyone about the page.
 
 ## Upcoming dated checks
 

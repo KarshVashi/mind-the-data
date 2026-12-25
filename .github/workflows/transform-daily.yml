@@ -15,6 +15,11 @@ name: transform-daily
 # AWS_ACCOUNT_ID alone is enough: the role ARN and dbt settings follow the
 # naming convention in infra/, and an explicitly set variable wins
 # (docs/runbook.md, Repository variables).
+#
+# Last, the late-trip checker's store is loaded from the station passes
+# (ADR-022). Nothing else reads that store, so a failed load is a warning;
+# each run rereads the newest 3 days and fills any day missing from the last
+# 56 that the station models hold.
 
 on:
   schedule:
@@ -32,6 +37,14 @@ on:
         default: ""
       maintenance:
         description: "Also run the Iceberg maintenance (Sunday runs always do)"
+        type: boolean
+        default: false
+      late_days:
+        description: "Days back the late-trip load covers, 1 to 56 (the newest 3 are always reread)"
+        required: false
+        default: "56"
+      late_reload:
+        description: "Reload late-trip days already loaded (after a fix to the station models)"
         type: boolean
         default: false
 
@@ -53,6 +66,8 @@ jobs:
       maintenance: ${{ steps.clock.outputs.maintenance }}
       full_refresh: ${{ steps.options.outputs.full_refresh }}
       select: ${{ steps.options.outputs.select }}
+      late_days: ${{ steps.late.outputs.late_days }}
+      late_reload: ${{ steps.late.outputs.late_reload }}
     steps:
       # Decided by the slot that fired, not the start time, so a run GitHub
       # starts late still builds. Clocks change at 01:00 UTC, before either slot.
@@ -116,6 +131,33 @@ jobs:
           echo "full_refresh=$full_refresh select='$select'"
           echo "full_refresh=$full_refresh" >> "$GITHUB_OUTPUT"
           echo "select=$select" >> "$GITHUB_OUTPUT"
+
+      # The late-trip load's options (ADR-022), checked here like the dbt
+      # ones. A schedule covers all 56 days and reloads nothing: only the
+      # newest 3 and any missing days are read, so a run after a few failed
+      # ones fills the gap.
+      - id: late
+        env:
+          EVENT: ${{ github.event_name }}
+          LATE_DAYS_INPUT: ${{ inputs.late_days }}
+          LATE_RELOAD_INPUT: ${{ inputs.late_reload }}
+        run: |
+          days=56
+          reload=false
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            days="${LATE_DAYS_INPUT:-56}"
+            if ! [[ "$days" =~ ^[0-9]{1,2}$ ]] || [ $((10#$days)) -lt 1 ] || [ $((10#$days)) -gt 56 ]; then
+              echo "::error title=Bad late_days::late_days must be a whole number from 1 to 56."
+              exit 1
+            fi
+            days=$((10#$days))
+            if [ "$LATE_RELOAD_INPUT" = "true" ]; then
+              reload=true
+            fi
+          fi
+          echo "late_days=$days late_reload=$reload"
+          echo "late_days=$days" >> "$GITHUB_OUTPUT"
+          echo "late_reload=$reload" >> "$GITHUB_OUTPUT"
 
   not-configured:
     needs: gate
@@ -242,7 +284,7 @@ jobs:
         run: uv run --locked dbt build --target prod --profiles-dir . --select tag:station --exclude tag:exploratory
 
       - name: warn on failed station build
-        if: ${{ steps.station_build.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.station_build.outcome == 'failure' }}
         run: echo "::warning title=station models failed::The line-level build is unaffected; station files keep last week's data or say not measured (docs/runbook.md, Station models)."
 
       # Runs after a failed build too: compaction does not depend on the
@@ -251,3 +293,33 @@ jobs:
         if: ${{ !cancelled() && steps.creds.outcome == 'success' && needs.gate.outputs.maintenance == 'true' }}
         working-directory: transform
         run: uv run --locked dbt run-operation iceberg_maintenance --target prod --profiles-dir .
+
+      # Copies the newest station passes, status and collection gaps into
+      # the late-trip checker's Postgres store (ADR-022), only after a
+      # station build that succeeded. The write address is a repository
+      # secret, not an environment one: the transform role trusts no job
+      # that names an environment. Each day is one transaction, so a step
+      # that times out keeps the days it finished.
+      - name: load late-trip store
+        id: late_load
+        if: ${{ !cancelled() && steps.station_build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          LATE_DATABASE_URL: ${{ secrets.LATE_DATABASE_WRITE_URL }}
+          LATE_DAYS: ${{ needs.gate.outputs.late_days }}
+          LATE_RELOAD: ${{ needs.gate.outputs.late_reload }}
+        run: |
+          if [ -z "$LATE_DATABASE_URL" ]; then
+            echo "::notice title=late-trip load skipped::Set the LATE_DATABASE_WRITE_URL repository secret (docs/runbook.md, Late-trip checker)."
+            exit 0
+          fi
+          args=(load --days "$LATE_DAYS" --workgroup "$DBT_ATHENA_WORKGROUP_PROD" --database "$DBT_ATHENA_SCHEMA_PROD")
+          if [ "$LATE_RELOAD" = "true" ]; then
+            args+=(--reload)
+          fi
+          uv run --locked python -m mtd_late "${args[@]}"
+
+      - name: warn on failed late-trip load
+        if: ${{ !cancelled() && steps.late_load.outcome == 'failure' }}
+        run: echo "::warning title=late-trip load failed::The league and station builds are unaffected; the checker says not known for days it has not loaded (docs/runbook.md, Late-trip checker)."
