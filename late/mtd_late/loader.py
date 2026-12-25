@@ -1,0 +1,141 @@
+"""The daily load: copy each line's recent London days from the prod tables into the store.
+
+Run by transform-daily after the station build, as its last step: a failure
+there is a warning, and nothing else depends on this (ADR-022). Each day is
+read from Athena first and then written in one transaction.
+"""
+
+import json
+import logging
+import time
+from collections.abc import Callable, Sequence
+from datetime import date, timedelta
+
+from mtd_late import seeds, store
+from mtd_late.londontime import bank_holidays, day_kind, holidays_listed_through
+from mtd_late.source import Query, check_line_id, read_day, read_reference
+
+log = logging.getLogger("mtd_late.loader")
+
+# The station models rebuild recent days, so the newest few are always
+# reloaded; older days are loaded once, when missing.
+REFRESH_DAYS = 3
+# Station passes start with network-wide arrivals (M8).
+FIRST_DAY = date(2026, 11, 17)
+
+
+def plan_days(
+    today: date,
+    days: int,
+    loaded: set[date],
+    *,
+    reload: bool = False,
+    refresh: int = REFRESH_DAYS,
+    first: date = FIRST_DAY,
+) -> list[date]:
+    """The days to load, newest first: of the `days` complete London days before today
+    (none before `first`), the newest `refresh` always, the rest when not yet loaded."""
+    planned: list[date] = []
+    for back in range(1, days + 1):
+        day = today - timedelta(days=back)
+        if day < first:
+            break
+        if reload or back <= refresh or day not in loaded:
+            planned.append(day)
+    return planned
+
+
+def _emit(event: str, **fields: object) -> None:
+    log.info(json.dumps({"event": event, **fields}, default=str))
+
+
+def load_line(
+    conn: store.Conn,
+    query: Query,
+    line_id: str,
+    *,
+    today: date,
+    days: int,
+    reload: bool,
+    source_commit: str,
+    clock: Callable[[], float] = time.perf_counter,
+) -> int:
+    """Load one line. Returns the number of days that failed."""
+    check_line_id(line_id)
+    holidays = bank_holidays()
+    strikes = seeds.strike_days(line_id)
+    stations, stops = read_reference(query, line_id)
+    kept = store.replace_reference(conn, line_id, stations, stops, seeds.service_hours(line_id))
+    _emit("late_reference", line=line_id, stations=kept, route_stops=len(stops))
+
+    failures = 0
+    for day in plan_days(today, days, store.loaded_days(conn, line_id), reload=reload):
+        started = clock()
+        try:
+            data = read_day(query, line_id, day)
+            counts = store.load_day(
+                conn,
+                data,
+                day_kind=day_kind(day, holidays),
+                is_strike=day in strikes,
+                source_commit=source_commit,
+            )
+        except Exception as exc:  # one bad day must not stop the others
+            failures += 1
+            _emit("late_load_failed", line=line_id, london_date=day, error=type(exc).__name__)
+            log.exception("loading %s %s failed", line_id, day)
+            continue
+        _emit(
+            "late_load_day",
+            line=line_id,
+            london_date=day,
+            passes=counts.passes,
+            status_intervals=counts.status_intervals,
+            poll_gaps=counts.poll_gaps,
+            bytes_scanned=data.bytes_scanned,
+            ms=round((clock() - started) * 1000),
+        )
+
+    loaded = store.loaded_days(conn, line_id)
+    store.refresh_calendar(conn, line_id, {d: day_kind(d, holidays) for d in loaded}, strikes)
+    dropped = store.drop_before(conn, line_id, today - timedelta(days=store.KEEP_DAYS))
+    if loaded and max(loaded).year > holidays_listed_through(holidays):
+        _emit(
+            "late_holidays_run_out",
+            line=line_id,
+            listed_through=holidays_listed_through(holidays),
+        )
+    _emit("late_load_line", line=line_id, days_loaded=len(loaded), days_dropped=dropped)
+    return failures
+
+
+def run(
+    conn: store.Conn,
+    query: Query,
+    line_ids: Sequence[str],
+    *,
+    today: date,
+    days: int,
+    reload: bool,
+    source_commit: str,
+) -> int:
+    """Migrate, then load each line. Returns the number of failures, lines and days together."""
+    applied = store.migrate(conn)
+    _emit("late_migrate", applied=applied)
+    failures = 0
+    for line_id in line_ids:
+        try:
+            failures += load_line(
+                conn,
+                query,
+                line_id,
+                today=today,
+                days=days,
+                reload=reload,
+                source_commit=source_commit,
+            )
+        except Exception as exc:  # the next line still gets its turn
+            failures += 1
+            _emit("late_load_failed", line=line_id, error=type(exc).__name__)
+            log.exception("loading %s failed", line_id)
+    return failures
