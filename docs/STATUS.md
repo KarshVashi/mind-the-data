@@ -41,6 +41,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | #71 | Daily build fix: timetable weekday carry-forward (D79) |
 | #66 | Station, journey and step-free files behind flags |
 | #94 | Late-trip checker decision and the go/no-go count (ADR-022 and D81, merged as proposed) |
+| #95 | Late-trip checker: store, daily load, API, page and image; live at late.karshvashi.com since 25 December |
 | #38, #39, #59, #65 | Dependency bumps |
 
 ## Open PRs
@@ -51,7 +52,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | #89 to #93 | Draft, paused | Review desk for disruption causes; paused pending ADR-022 |
-| #95 | Open | Late-trip checker: store, daily load, API, page and image |
+| #96 | Open | Late-trip checker go-live fixes: tests on Postgres 18, a notice before the first load |
 
 ## Blockers and pending
 
@@ -68,7 +69,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
 4. Decide D81 and ADR-022, merged as proposed in #94. The go/no-go count on prod is recorded in ADR-022: go, on the Central line.
-5. After #95 merges: set up Neon, Render, the two database users, the `LATE_DATABASE_WRITE_URL` repository secret and `late.karshvashi.com` (runbook, "Late-trip checker"). The next scheduled `transform-daily` then fills the store. Do the 10-trip accuracy check before telling anyone about the page.
+5. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). Do the 10-trip accuracy check before telling anyone about the page.
 
 ## Upcoming dated checks
 

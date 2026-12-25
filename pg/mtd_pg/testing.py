@@ -29,7 +29,7 @@ def throwaway_cluster(data_parent: Path) -> Iterator[Cluster]:
     """Start a cluster with its data under data_parent; stop it and remove its socket after."""
     bin_dir = find_bin_dir()
     if bin_dir is None:
-        _cannot_run("no Postgres programs found (set PG_BIN, or install postgresql@16)")
+        _cannot_run("no Postgres programs found (set PG_BIN, or install postgresql@18)")
     if os.geteuid() == 0:
         _cannot_run("initdb will not run as root; run the tests as a normal user")
     # A socket path is limited to about 100 characters; the macOS temp path is long.

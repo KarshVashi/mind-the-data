@@ -330,6 +330,9 @@ def create_app(
                     problem = Problem("Pick both stations and a time.")
         except Unavailable:
             status, headers, result, problem = 503, NO_STORE, None, Problem(UNAVAILABLE)
+        if not lines and problem is None:
+            # The first load changes this page, so a cached copy would hide it.
+            headers = NO_STORE
         html = render(
             now=moment,
             lines=lines,

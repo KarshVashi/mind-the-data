@@ -84,7 +84,10 @@ with asked as (
     select distinct asked_at from unnest(%(asked)s::timestamptz []) as asked (asked_at)
 ),
 
-candidates as (
+-- Both steps are materialized: inlined, the planner scanned every pass at the
+-- first station and rechecked each arrival 2.3 million times (14 s on 38 days of
+-- the Central line, against a 2 s statement limit). Kept apart, it is 0.2 s.
+candidates as materialized (
     select
         asked.asked_at,
         a.direction,
@@ -100,7 +103,7 @@ candidates as (
             and a.pass_time < asked.asked_at + %(horizon)s::interval
 ),
 
-arrivals as (
+arrivals as materialized (
     select
         candidates.asked_at,
         candidates.direction,

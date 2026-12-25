@@ -556,3 +556,12 @@ def test_planned_and_unplanned_runs_are_said_apart(conn: Conn) -> None:
     )
     add_status(conn, at(ASKED_DAY, "08:40"), at(ASKED_DAY, "09:00"), "Part Closure", works)
     assert [s.is_planned for s in ask(conn).tfl_said] == [True, False]
+
+
+def test_the_arrivals_query_keeps_its_steps_apart() -> None:
+    # Inlined, Postgres 18 scanned every pass at the first station on real data and
+    # took 14 s; the test store is too small to show it, so the shape is pinned.
+    from mtd_late.lookup import ARRIVALS_SQL
+
+    assert "candidates as materialized (" in ARRIVALS_SQL
+    assert "arrivals as materialized (" in ARRIVALS_SQL
