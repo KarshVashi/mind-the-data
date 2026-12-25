@@ -31,6 +31,19 @@ dev = [
     "playwright>=1.50",
     "jsonschema>=4.23",
     "types-jsonschema>=4.23",
+    {include-group = "late"},
+]
+# Postgres helpers for the tools that keep a small database of their own
+# (pg/): a private cluster for tests and local use, and a migration runner.
+pg = [
+    "psycopg[binary]>=3.3",
+]
+# The late-trip checker (late/, ADR-022). Not in default-groups and only
+# included from dev, so the Lambda package, built with --no-dev, never sees it.
+late = [
+    {include-group = "pg"},
+    "fastapi>=0.146",
+    "uvicorn>=0.54",
 ]
 
 [build-system]
@@ -38,12 +51,12 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mind_the_data"]
+packages = ["src/mind_the_data", "late/mtd_late", "pg/mtd_pg"]
 
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "late", "pg", "tests"]
 extend-exclude = ["transform/target", "transform/dbt_packages"]
 
 [tool.ruff.lint]
@@ -51,11 +64,11 @@ extend-exclude = ["transform/target", "transform/dbt_packages"]
 extend-select = ["I"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["mind_the_data"]
+known-first-party = ["mind_the_data", "mtd_late", "mtd_pg"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["src", "tests"]
+files = ["src", "late", "pg", "tests"]
 strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]
