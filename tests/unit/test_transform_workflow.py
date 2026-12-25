@@ -167,3 +167,69 @@ def test_station_models_build_in_their_own_step() -> None:
     assert station["continue-on-error"] is True
     assert "--select tag:station --exclude tag:exploratory" in station["run"]
     assert "needs.gate.outputs.select == ''" in station["if"]
+
+
+@pytest.mark.parametrize(
+    ("env", "days", "reload"),
+    [
+        # A schedule has no inputs; even if one leaked through it is ignored.
+        ({"EVENT": "schedule", "LATE_DAYS_INPUT": "56", "LATE_RELOAD_INPUT": "true"}, "3", "false"),
+        ({"EVENT": "workflow_dispatch"}, "3", "false"),
+        ({"EVENT": "workflow_dispatch", "LATE_DAYS_INPUT": "56"}, "56", "false"),
+        ({"EVENT": "workflow_dispatch", "LATE_DAYS_INPUT": "07"}, "7", "false"),
+        ({"EVENT": "workflow_dispatch", "LATE_RELOAD_INPUT": "true"}, "3", "true"),
+    ],
+)
+def test_late_load_options(env: dict[str, str], days: str, reload: str, tmp_path: Path) -> None:
+    rc, out, log = run_step("late", env, tmp_path)
+    assert rc == 0, log
+    assert out == {"late_days": days, "late_reload": reload}
+
+
+@pytest.mark.parametrize("days", ["0", "57", "100", "-1", "3 --reload", "$(id)", "1e1", " "])
+def test_late_load_options_refuse(days: str, tmp_path: Path) -> None:
+    env = {"EVENT": "workflow_dispatch", "LATE_DAYS_INPUT": days}
+    rc, _, log = run_step("late", env, tmp_path)
+    assert rc == 1
+    assert "Bad late_days" in log
+
+
+def test_late_load_is_last_and_never_fails_the_job() -> None:
+    names = [s.get("name") or s.get("id") for s in load()["jobs"]["build"]["steps"]]
+    assert names[-2:] == ["load late-trip store", "warn on failed late-trip load"]
+    late = step("build", "name", "load late-trip store")
+    assert late["continue-on-error"] is True
+    # Only after station models that built: it copies their passes.
+    assert "steps.station_build.outcome == 'success'" in late["if"]
+    assert late["env"] == {
+        "LATE_DATABASE_URL": "${{ secrets.LATE_DATABASE_WRITE_URL }}",
+        "LATE_DAYS": "${{ needs.gate.outputs.late_days }}",
+        "LATE_RELOAD": "${{ needs.gate.outputs.late_reload }}",
+    }
+    # The transform role trusts no job that names an environment.
+    assert "environment" not in load()["jobs"]["build"]
+
+
+def test_only_the_late_load_step_sees_the_database_address() -> None:
+    workflows = WORKFLOW.parent
+    holders = [
+        (path.name, s.get("name"))
+        for path in sorted(workflows.glob("*.yml"))
+        for job in yaml.safe_load(path.read_text())["jobs"].values()
+        for s in job.get("steps", [])
+        if "LATE_DATABASE_WRITE_URL" in str(s)
+    ]
+    assert holders == [("transform-daily.yml", "load late-trip store")]
+
+
+def test_late_load_skips_with_a_notice_without_the_secret() -> None:
+    script = step("build", "name", "load late-trip store")["run"]
+    done = subprocess.run(
+        ["bash", "-e", "-c", script],
+        env={"PATH": os.environ["PATH"], "LATE_DATABASE_URL": "", "LATE_DAYS": "3"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0
+    assert "::notice title=late-trip load skipped::" in done.stdout
