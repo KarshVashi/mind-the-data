@@ -9,13 +9,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from html import escape
+from math import floor
 from urllib.parse import urlencode
 
-from mtd_late.londontime import london
-from mtd_late.lookup import KIND_PLURAL, Answer, StationInfo, message
+from mtd_late.londontime import london, readings
+from mtd_late.lookup import ASK_BACK, KIND_PLURAL, MINUTE, Answer, StationInfo, message
 
 TITLE = "Was my train really late?"
-REFUNDS_URL = "https://tfl.gov.uk/fares/refunds-and-replacements"
+REFUNDS_URL = "https://tfl.gov.uk/how-to-pay/refunds"
 METHOD_URL = (
     "https://github.com/KarshVashi/mind-the-data/blob/main/docs/methodology.md#late-trip-checker"
 )
@@ -24,9 +25,11 @@ REFUND_NOTE = (
     "delays it says were outside its control, such as security alerts, customer "
     "incidents and bad weather, or planned works and strikes. Only TfL can decide."
 )
+# "Usual" is the middle of trips seen on other days, not a timetable, so the
+# headings say "longer than usual" rather than "late".
 HEADINGS = {
-    "late_15": "Late by 15 minutes or more",
-    "not_late_15": "Not 15 minutes late",
+    "late_15": "Longer than usual by 15 minutes or more",
+    "not_late_15": "Within 15 minutes of usual",
     "no_train": "No train seen",
     "not_known": "We cannot say",
 }
@@ -71,14 +74,42 @@ def _clock(moment: datetime) -> str:
     return f"{london(moment):%H:%M}"
 
 
+def _zone(moment: datetime) -> str:
+    return "British Summer Time" if london(moment).utcoffset() else "Greenwich Mean Time"
+
+
+def _asked_clock(moment: datetime) -> str:
+    """The asked time, naming the zone in the hour that happens twice in October."""
+    local = london(moment).replace(tzinfo=None)
+    if len(readings(local)) > 1:
+        return f"{_clock(moment)} {_zone(moment)}"
+    return _clock(moment)
+
+
+def _form_value(at: str | None) -> str:
+    """The asked time as the time field shows it: London wall-clock time, no offset."""
+    if not at:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(at.strip())
+    except ValueError:
+        return at
+    if parsed.tzinfo is None:
+        return at
+    try:
+        return f"{london(parsed):%Y-%m-%dT%H:%M}"
+    except OverflowError:
+        return at
+
+
 def _day(moment: datetime, now: datetime) -> str:
     local = london(moment)
     text = f"{local:%A} {local.day} {local:%B}"
     return text if local.year == london(now).year else f"{text} {local.year}"
 
 
-def _minutes(span: timedelta) -> int:
-    return round(span.total_seconds() / 60)
+def _whole_minutes(span: timedelta) -> int:
+    return floor(span / MINUTE)
 
 
 def _date(day: date) -> str:
@@ -107,7 +138,9 @@ def _form(
     now: datetime,
 ) -> str:
     local_now = london(now)
-    earliest = local_now - timedelta(days=28)
+    # The same moment the server refuses before, which across a clock change
+    # is not the same wall-clock time 28 days ago.
+    earliest = london(now - ASK_BACK)
     line_options = "\n".join(
         f'<option value="{_e(line)}"{" selected" if line == line_id else ""}>'
         f"{_e(line.title())}</option>"
@@ -134,7 +167,7 @@ def _form(
 {_options(stations, to_id)}
 </select></div>
 <div class="field"><label for="at">Date and time you started (London time)</label>
-<input id="at" name="at" type="datetime-local" required value="{_e(at or "")}"
+<input id="at" name="at" type="datetime-local" required value="{_e(_form_value(at))}"
  min="{earliest:%Y-%m-%dT%H:%M}" max="{local_now:%Y-%m-%dT%H:%M}"></div>
 <button type="submit">Check this trip</button>
 </form>
@@ -172,16 +205,19 @@ def _said(result: Answer) -> str:
 def _answer(result: Answer, now: datetime) -> str:
     asked = (
         f"<p>You asked about {_e(result.from_station.name)} to {_e(result.to_station.name)} "
-        f"at {_clock(result.asked_at)} on {_e(_day(result.asked_at, now))}.</p>"
+        f"at {_asked_clock(result.asked_at)} on {_e(_day(result.asked_at, now))}.</p>"
     )
     lines = [asked]
-    if result.arrived_at is not None and result.took is not None:
+    # Whole minutes, rounded down like the verdict, and usual shown as took
+    # less the minutes late, so the figures on the page add up to the verdict.
+    took = None if result.took is None else _whole_minutes(result.took)
+    if result.arrived_at is not None and took is not None:
         lines.append(
-            f"<p>The next train that made the trip got there at {_clock(result.arrived_at)}, "
-            f"after {_minutes(result.took)} minutes.</p>"
+            f"<p>The first train to complete the trip got there at {_clock(result.arrived_at)}, "
+            f"{took} minutes after the time you gave.</p>"
         )
-    if result.usual is not None and result.late_minutes is not None:
-        usual = _minutes(result.usual)
+    if took is not None and result.usual is not None and result.late_minutes is not None:
+        usual = took - result.late_minutes
         if result.verdict == "late_15":
             tail = f"so this was <strong>about {result.late_minutes} minutes longer than usual</strong>."
         elif result.late_minutes <= 0:
@@ -192,7 +228,9 @@ def _answer(result: Answer, now: datetime) -> str:
                 "within 15 minutes of usual."
             )
         kinds = KIND_PLURAL.get(result.day_kind or "", "days")
-        lines.append(f"<p>At that time of day the trip usually takes {usual} minutes, {tail}</p>")
+        lines.append(
+            f"<p>At that time of day the trip usually takes about {usual} minutes, {tail}</p>"
+        )
         lines.append(
             f'<p class="small">&#8220;Usually&#8221; is the middle time of '
             f"{result.compared_days} other {kinds} in the last 8 weeks.</p>"
@@ -206,7 +244,9 @@ def _answer(result: Answer, now: datetime) -> str:
         )
     lines.append(_said(result))
     if result.strike_day:
-        lines.append("<p>This was a strike day. TfL does not refund delays caused by strikes.</p>")
+        lines.append(
+            "<p>A strike was called for this day. TfL does not refund delays caused by strikes.</p>"
+        )
     if result.verdict == "late_15":
         lines.append(
             f'<p>{_e(REFUND_NOTE)} See <a href="{REFUNDS_URL}">TfL&#8217;s refunds page</a>.</p>'
@@ -229,8 +269,7 @@ def _problem(problem: Problem, question: dict[str, str]) -> str:
         links = []
         for reading in problem.readings:
             query = urlencode({**question, "at": london(reading).isoformat(timespec="minutes")})
-            zone = "British Summer Time" if london(reading).utcoffset() else "Greenwich Mean Time"
-            links.append(f'<li><a href="/?{_e(query)}">{_clock(reading)} {zone}</a></li>')
+            links.append(f'<li><a href="/?{_e(query)}">{_clock(reading)} {_zone(reading)}</a></li>')
         body += "\n<ul>\n" + "\n".join(links) + "\n</ul>"
     return f'<section class="problem" aria-labelledby="problem">\n<h2 id="problem">Sorry</h2>\n{body}\n</section>'
 
@@ -273,8 +312,8 @@ time of day.</p>
 {outcome}
 <footer>
 <p>Powered by TfL Open Data. Not affiliated with Transport for London.</p>
-<p>No accounts or cookies, and questions are not stored.
-<a href="{METHOD_URL}">How this works</a>.</p>
+<p>No accounts or cookies. This service does not store questions or log addresses;
+its host may keep request logs of its own. <a href="{METHOD_URL}">How this works</a>.</p>
 </footer>
 </main>
 </body>

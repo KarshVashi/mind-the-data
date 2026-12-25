@@ -1,4 +1,4 @@
-"""The read-only web service: /health, /lines/{line}/stations, /trips and the page.
+"""The read-only web service: /live, /health, /lines/{line}/stations, /trips and the page.
 
 It reads one small database through a read-only user, in read-only
 transactions with a 2-second statement limit, and has no AWS access at all
@@ -23,6 +23,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
 from mtd_late.lookup import Answer, Refused, Said, StationInfo, answer, line_stations, message
 from mtd_late.page import STYLE, Problem, render
+from mtd_late.store import can_do_more_than_read
 from mtd_pg.migrate import connect
 
 log = logging.getLogger("mtd_late.web")
@@ -76,9 +77,11 @@ class Database:
             return connect(self.conninfo, autocommit=True)
         except psycopg.OperationalError:
             self.sleep(self.retry_delay)
+        except psycopg.Error as exc:  # a malformed address: retrying cannot help
+            raise Unavailable(type(exc).__name__) from exc
         try:
             return connect(self.conninfo, autocommit=True)
-        except psycopg.OperationalError as exc:
+        except psycopg.Error as exc:
             raise Unavailable(type(exc).__name__) from exc
 
     @contextmanager
@@ -207,16 +210,36 @@ def create_app(
         )
         return response
 
+    # For the host's health check: the process answers, without waking the
+    # database (which may be asleep or out of free compute).
+    @app.get("/live")
+    def live() -> JSONResponse:
+        return JSONResponse({"status": "ok"}, headers=NO_STORE)
+
+    # For people: the database answers, through a user that can only read,
+    # and the last day loaded for each line.
     @app.get("/health")
     def health() -> JSONResponse:
         try:
             with db.reading() as conn:
+                more = can_do_more_than_read(conn)
                 rows = conn.execute(
                     "select line_id, max(london_date) from load_run group by line_id order by 1"
                 ).fetchall()
         except Unavailable:
             return JSONResponse(
                 {"status": "unavailable", "database": "unreachable"},
+                status_code=503,
+                headers=NO_STORE,
+            )
+        if more is not False:
+            return JSONResponse(
+                {
+                    "status": "unsafe",
+                    "database": "ok",
+                    "detail": "The service's database user can do more than read "
+                    "(docs/runbook.md, Late-trip checker).",
+                },
                 status_code=503,
                 headers=NO_STORE,
             )

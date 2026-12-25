@@ -7,15 +7,18 @@ TestClient (which warns, and warnings fail the tests here).
 import asyncio
 import json
 import re
+import time
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
+import psycopg
 import pytest
 from fastapi import FastAPI
 
 from mtd_late import page
-from mtd_late.web import BRIEF, NO_STORE, SETTLED, UNAVAILABLE, create_app
+from mtd_late.lookup import Answer, StationInfo, decide
+from mtd_late.web import BRIEF, NO_STORE, SETTLED, UNAVAILABLE, Database, Unavailable, create_app
 
 from .helpers import (
     DECEMBER_WEEKDAYS,
@@ -51,7 +54,7 @@ def trip(**changes: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def app(conn: Conn, store_conninfo: str) -> FastAPI:
+def app(conn: Conn, reader_conninfo: str) -> FastAPI:
     """December's weekdays, with no train leaving STD at 08:30 or 08:40 on Thursday 10th."""
     seed_line(conn)
     for day in DECEMBER_WEEKDAYS:
@@ -60,7 +63,7 @@ def app(conn: Conn, store_conninfo: str) -> FastAPI:
         else:
             regular_day(conn, day)
     mark_days(conn, DECEMBER_WEEKDAYS)
-    return create_app(store_conninfo, now=lambda: NOW)
+    return create_app(reader_conninfo, now=lambda: NOW)
 
 
 def down() -> FastAPI:
@@ -219,7 +222,7 @@ def test_a_late_answer_on_the_page_points_to_tfl(app: FastAPI) -> None:
     response = get(app, "/", trip())
     assert response.status_code == 200
     html = response.text
-    assert "Late by 15 minutes or more" in html
+    assert "Longer than usual by 15 minutes or more" in html
     assert "about 20 minutes longer than usual" in html
     assert page.REFUND_NOTE in html
     assert f'href="{page.REFUNDS_URL}"' in html
@@ -236,7 +239,7 @@ def test_only_a_late_answer_mentions_refunds(conn: Conn, app: FastAPI) -> None:
 def test_a_strike_day_says_strikes_are_not_refunded(conn: Conn, app: FastAPI) -> None:
     conn.execute("update load_run set is_strike = true where london_date = '2026-12-10'")
     html = get(app, "/", trip()).text
-    assert "This was a strike day. TfL does not refund delays caused by strikes." in html
+    assert "A strike was called for this day. TfL does not refund delays caused by strikes." in html
 
 
 @pytest.mark.parametrize(
@@ -314,3 +317,102 @@ def test_the_log_holds_neither_the_question_nor_the_address(
     assert (logged["status"], logged["verdict"]) == (200, "late_15")
     for secret in ("127.0.0.1", STD, OXC, "08:25", "2026-12-10"):
         assert secret not in lines[0]
+
+
+# ---- the database user and its transactions -----------------------------------------
+
+
+def test_the_host_checks_liveness_without_the_database() -> None:
+    response = get(down(), "/live")
+    assert (response.status_code, response.json()) == (200, {"status": "ok"})
+
+
+def test_health_refuses_a_database_user_that_can_write(conn: Conn, store_conninfo: str) -> None:
+    # The tests' own user is a superuser: exactly what the service must not run as.
+    response = get(create_app(store_conninfo, now=lambda: NOW), "/health")
+    assert response.status_code == 503
+    assert response.json()["status"] == "unsafe"
+
+
+def test_every_read_is_a_read_only_transaction(store_conninfo: str) -> None:
+    # Even a user that could write cannot, inside the service's transactions.
+    with pytest.raises(Unavailable) as caught, Database(store_conninfo).reading() as conn:
+        conn.execute("delete from load_run")
+    assert isinstance(caught.value.__cause__, psycopg.errors.ReadOnlySqlTransaction)
+
+
+def test_a_slow_statement_is_stopped_at_two_seconds(reader_conninfo: str) -> None:
+    started = time.perf_counter()
+    with pytest.raises(Unavailable) as caught, Database(reader_conninfo).reading() as conn:
+        conn.execute("select pg_sleep(3)")
+    assert isinstance(caught.value.__cause__, psycopg.errors.QueryCanceled)
+    assert time.perf_counter() - started < 3
+
+
+def test_a_malformed_address_is_unavailable_not_an_error() -> None:
+    app = create_app("not a connection string", retry_delay=0, sleep=lambda _: None)
+    assert get(app, "/health").status_code == 503
+
+
+# ---- what the page shows -------------------------------------------------------------
+
+
+def test_what_is_asked_comes_back_escaped(app: FastAPI) -> None:
+    html = get(app, "/", trip(at='"><script>alert(1)</script>')).text
+    assert "<script" not in html
+    assert 'value="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"' in html
+
+
+STATIONS = (StationInfo(STD, "Stratford", False, 2), StationInfo(OXC, "Oxford Circus", False, 5))
+
+
+def rendered(took: timedelta, usual: timedelta) -> str:
+    asked = datetime(2026, 12, 10, 8, 25, tzinfo=UTC)
+    verdict, _, _, late = decide(took, [usual] * 5)
+    result = Answer(
+        line_id=LINE,
+        from_station=STATIONS[0],
+        to_station=STATIONS[1],
+        asked_at=asked,
+        verdict=verdict,
+        took=took,
+        usual=usual,
+        compared_days=5,
+        late_minutes=late,
+        arrived_at=asked + took,
+        day_kind="weekday",
+        data_to=date(2026, 12, 18),
+    )
+    return page.render(now=NOW, result=result)
+
+
+def test_the_minutes_shown_add_up_to_the_verdict() -> None:
+    # 40 min 36 s against 25 min 48 s: 14 min 48 s longer, so 14 whole minutes.
+    html = rendered(timedelta(minutes=40, seconds=36), timedelta(minutes=25, seconds=48))
+    assert "got there at 09:05, 40 minutes after the time you gave" in html
+    assert "usually takes about 26 minutes" in html
+    assert "about 14 minutes longer than usual, within 15 minutes of usual" in html
+    # Against 25 min 24 s it is 15 min 12 s longer: 15 whole minutes, late.
+    html = rendered(timedelta(minutes=40, seconds=36), timedelta(minutes=25, seconds=24))
+    assert "usually takes about 25 minutes" in html
+    assert "about 15 minutes longer than usual" in html
+    assert "Longer than usual by 15 minutes or more" in html
+
+
+def test_a_repeated_hour_reading_names_its_zone(conn: Conn, app: FastAPI) -> None:
+    html = get(app, "/", trip(at="2026-12-10T08:25+00:00")).text
+    # An offset that is not ambiguous needs no zone, and the field shows London time.
+    assert "at 08:25 on Thursday 10 December" in html
+    assert 'value="2026-12-10T08:25"' in html
+    asked = datetime(2026, 10, 25, 0, 30, tzinfo=UTC)  # 01:30 BST, the first of two
+    result = Answer(
+        line_id=LINE,
+        from_station=STATIONS[0],
+        to_station=STATIONS[1],
+        asked_at=asked,
+        verdict="not_known",
+        reason="not_loaded",
+    )
+    assert "at 01:30 British Summer Time on Sunday 25 October" in page.render(
+        now=NOW, result=result
+    )
