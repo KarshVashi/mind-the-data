@@ -49,7 +49,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | (no number yet) | In progress | Daily build fix: timetable weekday carry-forward (D79) |
-| #89 to #93 | Draft, paused | Review desk for disruption causes; paused while the late-trip checker is built |
+| #89 to #93 | Draft, paused | Review desk for disruption causes; paused pending ADR-022 |
 | (no number yet) | Proposed | Late-trip checker decision (ADR-022, D81) |
 
 ## Blockers and pending

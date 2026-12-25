@@ -7,7 +7,7 @@ Status: proposed
 
 A passenger who wants to know whether a Tube trip in the last four weeks was late has nowhere to look. TfL refunds a trip delayed by 15 minutes or more for reasons within its control if it is claimed within 28 days, but the passenger has to know the trip was that late before claiming. TfL's API gives the status now, not the past, and the trackers that keep history save each line's status every 10 to 15 minutes. They cannot say how long a trip between two stations took.
 
-This project already can. `int_station_vehicle_passes` records when each followed train passed each station, and `int_status_intervals` holds what TfL said and when. A question such as "Stratford to Oxford Circus, 08:20 on 10 December" can be answered from those two tables: when the next train that made the trip arrived, and how that compares with the same trip at the same time on similar days.
+This project already can. `int_station_vehicle_passes` records when each followed train passed each station (the expected arrival at its last sighting on the boards, so to about a minute), and `int_status_intervals` holds what TfL said and when. A question such as "Stratford to Oxford Circus, 08:20 on 10 December" can be answered from those two tables: when the next train that made the trip arrived, and how that compares with the same trip at the same time on similar days.
 
 Two earlier lines stand in the way:
 
@@ -16,7 +16,7 @@ Two earlier lines stand in the way:
 
 Both held because every published answer could be written out in advance. This one cannot sensibly be. Any two stations on a line, at any minute of 28 days, is a very large set of answers, nearly all of which would never be asked for.
 
-**Is it worth it?** Before deciding, a count was run on prod for four trips on the Central and Victoria lines, asked every 5 minutes from 07:00 to 21:55 over the last 28 days (strike days left out), comparing each with the usual time for that slot. The bar was: at least two of the four trips 15 or more minutes late on 3 or more separate days.
+**Is it worth it?** Before deciding, a count is run on prod for four trips on the Central and Victoria lines, asked every 5 minutes from 07:00 to 21:55 over the last 28 days (strike days left out), comparing each with the usual time for that slot. The bar is: at least two of the four trips 15 or more minutes late on 3 or more separate days. The count is rougher than D81: it treats London time as UTC (right until 28 March 2027), puts Saturdays and Sundays together, and compares within the same 28 days. Its `no_train_within_90_min` column also counts closures and missing data, so it is not counted as late.
 
 > Result: _to be filled in from the count before this record is accepted._
 
@@ -30,9 +30,9 @@ prod tables --(daily, GitHub Actions)--> Postgres (Neon) <--(read only)-- FastAP
 
 1. **The collector and the weekly publish do not depend on it.** The load is the last step of `transform-daily.yml`. If it fails, it leaves a warning and the build stays green. If the database or the page is down, nothing else notices.
 2. **The public service has no AWS access.** It reads one small database with a read-only user and nothing else. A separate user that can write is used only by the daily load.
-3. **dbt stays the only place that works out when a train passed a station.** The service looks up and subtracts. It never infers.
+3. **dbt stays the only place that works out when a train passed a station.** The service never infers a pass. It joins loaded passes and takes a median, as D81 defines, in SQL tested on a real Postgres with hand-computed cases: a normal trip, a suspension, a turn-back, a vehicle id that comes round again, a collection gap, both clock changes and a strike day.
 4. **"Not known" is a normal answer.** A gap in collection, too few days to compare, or a day not yet loaded is said plainly. Missing data is never shown as on time or as late.
-5. **No personal data.** No accounts, no cookies, no stored questions, and no IP addresses in the service's own logs.
+5. **No personal data.** No accounts, no cookies, no stored questions, and the service does not log IP addresses itself. The hosting platforms keep their own request logs, which are outside its control.
 6. **It never says a refund is owed.** It does not submit claims, name a cause, or say whether a delay was within TfL's control. It quotes what TfL said. Naming the cause waits until D74's rules have a measured accuracy.
 7. **The code is kept apart.** It lives in a top-level `late/` package with its own dependency group, so a change to it never redeploys the collector.
 
@@ -40,7 +40,11 @@ The meaning of each answer (took, usual, longer than usual, and the four verdict
 
 **First version:** one line, Victoria or Central, whichever did better in the count above. Both keep a vehicle id with the train. Trips between two stations on that line, with no change. Other lines follow as the data allows: Bakerloo, Jubilee, Northern, Piccadilly, Metropolitan. Not the District, DLR or Waterloo & City, whose trains cannot be followed, and not the Circle or Hammersmith & City until D52 is solved.
 
-**Hosting:** Neon's free Postgres plan and Render's free web service, with no card on file, so going over a limit pauses the service and sends no bill. It is served at its own subdomain of the site. The daily load reads one line and one London day at a time, so the extra Athena scan is small.
+**Hosting:** Neon's free Postgres plan and Render's free web service, served at its own subdomain of the site. As read on their pricing pages on 24 and 25 December 2026, and to be checked again at signup: neither needs a card, so going over a limit pauses the service rather than sending a bill, and Render's service sleeps after 15 quiet minutes and takes about a minute to wake. A flood of questions on a free plan therefore pauses the service, which is acceptable.
+
+**Load:** the last step of `transform-daily.yml` reads one line and one London day of passes, status intervals and collection gaps from prod, so the extra Athena scan is small. In one transaction it deletes that day, inserts it, records the run in `load_run`, and drops days older than 56 (D81's comparison window). Running it twice gives the same rows. The writing user's connection string is a secret in a GitHub environment, read only by that step. A trial on Postgres 16 with a made-up month of one line (943,152 passes) took 112 MB with its index, so 56 days of one line is about 225 MB. That is an estimate, to be measured after the first real load and before a second line is added.
+
+**Requests:** the line and stations must be on a known list, the time within the last 28 days and not in the future, and every query has a 2-second limit.
 
 **Removal rule:** if either free plan ends, or upkeep takes more than an hour a month, switch the service off and keep the code.
 
@@ -55,6 +59,7 @@ The meaning of each answer (took, usual, longer than usual, and the four verdict
 ## Consequences
 
 - PLAN section 1's "no live API" non-goal is amended: one read-only lookup service is allowed, under the rules above. Everything else the site publishes stays static.
+- **Exception to the rule that London-time logic lives only in dbt.** The service turns the passenger's London time into UTC, and matches the same London clock time on other days, with the IANA `Europe/London` zone. dbt still supplies `london_date` with every pass. Both clock changes are covered by tests.
 - The draft ADR-018's "no second platform" line no longer holds for the project as a whole. If ADR-018 is revived, it should say that it adds no platform of its own, rather than that none may be added.
 - The project gains two outside accounts, two database users and one DNS record, all set up by the owner. A runbook section covers loading a missed day, switching the page off and changing a password.
 - The free plans sleep when idle. The first question after a quiet spell can take about a minute while the service and database wake.
