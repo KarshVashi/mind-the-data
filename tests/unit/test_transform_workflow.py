@@ -173,11 +173,12 @@ def test_station_models_build_in_their_own_step() -> None:
     ("env", "days", "reload"),
     [
         # A schedule has no inputs; even if one leaked through it is ignored.
-        ({"EVENT": "schedule", "LATE_DAYS_INPUT": "56", "LATE_RELOAD_INPUT": "true"}, "3", "false"),
-        ({"EVENT": "workflow_dispatch"}, "3", "false"),
-        ({"EVENT": "workflow_dispatch", "LATE_DAYS_INPUT": "56"}, "56", "false"),
+        ({"EVENT": "schedule", "LATE_DAYS_INPUT": "3", "LATE_RELOAD_INPUT": "true"}, "56", "false"),
+        ({"EVENT": "schedule"}, "56", "false"),
+        ({"EVENT": "workflow_dispatch"}, "56", "false"),
+        ({"EVENT": "workflow_dispatch", "LATE_DAYS_INPUT": "3"}, "3", "false"),
         ({"EVENT": "workflow_dispatch", "LATE_DAYS_INPUT": "07"}, "7", "false"),
-        ({"EVENT": "workflow_dispatch", "LATE_RELOAD_INPUT": "true"}, "3", "true"),
+        ({"EVENT": "workflow_dispatch", "LATE_RELOAD_INPUT": "true"}, "56", "true"),
     ],
 )
 def test_late_load_options(env: dict[str, str], days: str, reload: str, tmp_path: Path) -> None:

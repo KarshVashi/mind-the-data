@@ -22,7 +22,8 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --only-group late --no-install-project
 
 FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
-RUN useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin late
+RUN groupadd --system --gid 10001 late \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin late
 COPY --from=build /opt/venv /opt/venv
 COPY pg/mtd_pg /app/mtd_pg
 COPY late/mtd_late /app/mtd_late

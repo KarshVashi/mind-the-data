@@ -101,11 +101,23 @@ jobs:
           LATE_DATABASE_URL="$WRITE_URL" docker run --rm --network host --env LATE_DATABASE_URL mtd-late:ci python -m mtd_late migrate
           LATE_DATABASE_URL="$WRITE_URL" docker run --rm --network host --env LATE_DATABASE_URL mtd-late:ci python -m mtd_late grant-reader --role late_reader
 
+      - name: the reader cannot write
+        run: |
+          # It can connect and read, so the refusals below are about writing.
+          psql "$READ_URL" --quiet --no-psqlrc -v ON_ERROR_STOP=1 -c "select count(*) from load_run"
+          for statement in "insert into load_run (line_id, london_date, day_kind, is_strike, passes, status_intervals, poll_gaps, source_commit) values ('x', '2026-12-01', 'weekday', false, 0, 0, 0, 'x')" "delete from station" "create table mine (id integer)"; do
+            if psql "$READ_URL" --quiet --no-psqlrc -v ON_ERROR_STOP=1 -c "$statement" 2>/dev/null; then
+              echo "::error title=Reader can write::late_reader ran: $statement"
+              exit 1
+            fi
+          done
+          echo "late_reader was refused every write"
+
       - name: health and page
         run: |
           LATE_DATABASE_URL="$READ_URL" docker run --detach --name late --network host --env LATE_DATABASE_URL --env PORT=8000 mtd-late:ci
           for _ in $(seq 1 30); do
-            if curl --silent --fail --output /dev/null http://127.0.0.1:8000/health; then
+            if curl --silent --fail --output /dev/null http://127.0.0.1:8000/live; then
               break
             fi
             sleep 1

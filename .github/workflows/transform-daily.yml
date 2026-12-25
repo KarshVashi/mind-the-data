@@ -17,8 +17,9 @@ name: transform-daily
 # (docs/runbook.md, Repository variables).
 #
 # Last, the late-trip checker's store is loaded from the station passes
-# (ADR-022). Nothing else reads that store, so a failed load is a warning
-# and the next run fills in the days it missed.
+# (ADR-022). Nothing else reads that store, so a failed load is a warning;
+# each run rereads the newest 3 days and fills any day missing from the last
+# 56 that the station models hold.
 
 on:
   schedule:
@@ -39,9 +40,9 @@ on:
         type: boolean
         default: false
       late_days:
-        description: "Days back the late-trip load covers, 1 to 56 (56 for the first load)"
+        description: "Days back the late-trip load covers, 1 to 56 (the newest 3 are always reread)"
         required: false
-        default: "3"
+        default: "56"
       late_reload:
         description: "Reload late-trip days already loaded (after a fix to the station models)"
         type: boolean
@@ -132,17 +133,19 @@ jobs:
           echo "select=$select" >> "$GITHUB_OUTPUT"
 
       # The late-trip load's options (ADR-022), checked here like the dbt
-      # ones. A schedule always covers the newest 3 days and reloads nothing.
+      # ones. A schedule covers all 56 days and reloads nothing: only the
+      # newest 3 and any missing days are read, so a run after a few failed
+      # ones fills the gap.
       - id: late
         env:
           EVENT: ${{ github.event_name }}
           LATE_DAYS_INPUT: ${{ inputs.late_days }}
           LATE_RELOAD_INPUT: ${{ inputs.late_reload }}
         run: |
-          days=3
+          days=56
           reload=false
           if [ "$EVENT" = "workflow_dispatch" ]; then
-            days="${LATE_DAYS_INPUT:-3}"
+            days="${LATE_DAYS_INPUT:-56}"
             if ! [[ "$days" =~ ^[0-9]{1,2}$ ]] || [ $((10#$days)) -lt 1 ] || [ $((10#$days)) -gt 56 ]; then
               echo "::error title=Bad late_days::late_days must be a whole number from 1 to 56."
               exit 1
@@ -318,5 +321,5 @@ jobs:
           uv run --locked python -m mtd_late "${args[@]}"
 
       - name: warn on failed late-trip load
-        if: ${{ steps.late_load.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.late_load.outcome == 'failure' }}
         run: echo "::warning title=late-trip load failed::The league and station builds are unaffected; the checker says not known for days it has not loaded (docs/runbook.md, Late-trip checker)."
