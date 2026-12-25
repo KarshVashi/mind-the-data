@@ -51,7 +51,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | (no number yet) | In progress | Daily build fix: timetable weekday carry-forward (D79) |
 | #89 to #93 | Draft, paused | Review desk for disruption causes; paused pending ADR-022 |
 | #94 | Open | Late-trip checker decision and the go/no-go count (ADR-022, D81) |
-| (no number yet) | Open, after #94 | Late-trip checker: store, daily load, API, page and image |
+| #95 | Open, after #94 | Late-trip checker: store, daily load, API, page and image |
 
 ## Blockers and pending
 
