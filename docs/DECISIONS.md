@@ -307,40 +307,46 @@ D1, D67, D69, D70, D74, D75 and D81 are open. D68 was settled by the owner on 20
 ### D81. Was a trip late: what "took", "usual" and the verdicts mean
 
 - **Entered:** 2026-12-25. **Deadline:** 2026-12-28 12:00 UTC, as a reminder only. **Class:** `never-default` (metric semantics and publishing: it decides what a passenger is told about their own trip). **Default:** none. See ADR-022.
-- **The question:** a line, two stations A and B on it with no change between them, and a London time T within the 28 days before today.
+- **The question:** a line, two stations A and B on it with no change between them, and a London time T from 28 days ago up to now.
 - **Pass times are predictions.** `pass_time` in `int_station_vehicle_passes` is the expected arrival at the train's last sighting on the boards, not an observed arrival. It is used as the time the train was at the station for both A and B. The error is about a minute either way, and it is part of the owner's 10-trip check before launch.
+- **Which pairs:** B must follow A on at least one of the line's ordered routes, in its latest route sequences; the directions in which it does are the trip's directions. Otherwise there is no direct train and the question is refused (422). A pair with an end of the line at either end (`is_terminus` in `dim_line_station_role`) is also refused in the first version: a train ending its run there carries no direction and gets no pass (D65), and a train starting there sits on the board before it leaves, so neither time is reliable. The count in ADR-022 showed the effect on the Victoria line at Walthamstow Central.
 - **Took:**
-  1. The direction is the one in which B comes after A in the line's station order (`station` table, from the route sequence). A pair with no such direction, or on different branches with no direct train, is refused (422).
-     A pair with a terminus at either end is also refused in the first version: a train ending its run carries no direction and gets no pass there (D65), and a train starting there sits on the board before it leaves, so neither time is reliable. The count in ADR-022 showed the effect on the Victoria line at Walthamstow Central.
-  2. A candidate is a pass at A, in that direction, with `pass_time` from T to T + 90 minutes.
-  3. Its arrival is the first pass at B by the same `vehicle_id`, same line and direction, after the pass at A and within 2 hours of it, with no other pass of that vehicle at A in between. So a vehicle id that comes round again later is not joined to its earlier lap.
-  4. A train that turns back, or takes another branch, before B never passes B in that direction, so it is not a candidate.
-  5. Took is the earliest arrival over all candidates, minus T. It includes the wait on the platform, because a passenger's delay does too.
-- **Usual:** the median of took for the same pair at the same London clock time on comparison days of the same kind, taken from the 56 days before the asked day. At least 5 comparison days are needed, or the answer is `not_known`.
-  - **Kinds:** weekday (Monday to Friday), Saturday, Sunday. A public holiday counts as a Sunday, as TfL usually runs a Sunday service on one; this needs a holiday seed, which does not exist yet.
-  - **Why 56 days, not 28:** 28 days hold only four Saturdays and four Sundays, so a weekend question could never reach 5 comparison days. Keeping 56 days of passes doubles the database (ADR-022). The alternative is a floor of 3 for weekends, which makes the median much less stable.
-  - **Left out of the comparison:** days with a `held` or `outcome_unknown` row in `seed_industrial_action.csv` whose `applies_to` is `mode/tube` or the line itself, and any day with a collection gap overlapping that day's trip.
-- **Longer than usual:** took minus usual, rounded to whole minutes.
-- **TfL said:** the line's status and TfL's own words from `int_status_intervals` between T and the arrival (or T + 90 minutes), quoted. No cause is named (D74 is unmeasured).
+  1. A candidate is a pass at A in one of the trip's directions with `pass_time` from T (inclusive) to T + 90 minutes (exclusive).
+  2. Its arrival is the first pass at B by the same `vehicle_id`, in the same direction, after the pass at A and less than 2 hours after it, with no other pass of that vehicle at A in that direction in between. So a vehicle id that comes round again later is not joined to its earlier lap.
+  3. A train that turns back, or takes another branch, before B never passes B in that direction, so it is not a candidate.
+  4. Took is the earliest arrival over all candidates, minus T. It includes the wait on the platform, because a passenger's delay does too.
+- **When the data cannot answer** (each gives `not_known`, with its reason):
+  - **Not loaded:** the London dates of T and of T + 3 hours 30 minutes (90 minutes to leave, 2 hours to arrive) must both be loaded.
+  - **Outside service hours:** T is outside the line's hours in `line_operating_hours.csv` for its London day, counting the previous day's hours past midnight, as `int_line_minute_status` reads them. The seed goes by weekday, so a bank holiday keeps its weekday's hours here.
+  - **Collection gap:** two successful arrivals polls for the line more than 150 seconds apart (`collection_gap_seconds`, as the station views use it), with the time between them overlapping T to the earliest arrival, or T to T + 3 hours 30 minutes when no train arrived.
+- **Usual:** the median of took for the same pair at the same London clock time on comparison days: the other loaded days of the same kind among the 56 London days before today. At least 5 comparison days are needed, or the answer is `not_known`.
+  - A comparison day counts only when a train made the trip within the 90 minutes, no collection gap overlaps its window, it is not a strike day, and the clock time happens exactly once on it (a time in the hour skipped or repeated on a clock-change day drops that day).
+  - **Kinds:** weekday (Monday to Friday), Saturday, Sunday. An England and Wales bank holiday counts as a Sunday, as TfL usually runs a Sunday service on one. The list is gov.uk's, kept with the service.
+  - **Why 56 days before today:** 28 days hold only four Saturdays and four Sundays, so a weekend question could never reach 5 comparison days. Counting back from today rather than from the asked day means any day in the last 28 has 7 other days of its kind to compare with, from one 56-day store. The alternative is a floor of 3 for weekends, which makes the median much less stable.
+  - **Strike days**, left out: dates of a `seed_industrial_action.csv` row for the Tube or for the line whose status is `held`, `announced` or `outcome_unknown`. That is the strikes-excluded league's rule (D60) plus `outcome_unknown`, since a comparison day is better dropped than doubtful.
+- **Longer than usual:** took minus usual, rounded down to whole minutes. The verdict uses the same figure, so the page never shows 15 minutes beside "within 15 minutes".
+- **TfL said:** the line's status and TfL's own words from `int_status_intervals` between T and the arrival (or T + 90 minutes when no train arrived), quoted, in time order. If the status was not recorded for part of that time, the page says so. No cause is named (D74 is unmeasured).
 - **Verdicts, checked in this order:**
 
-  | Verdict | When | What the page says |
-  | --- | --- | --- |
-  | `not_known` | the day is not loaded yet; a collection gap overlaps T to T + 90 minutes; T is outside the line's service hours (`line_operating_hours.csv`); or fewer than 5 comparison days | the reason, in plain words |
-  | `no_train` | no candidate arrives at B | "We saw no train make this trip in the next 90 minutes" |
-  | `late_15` | took is 15 minutes or more longer than usual | "Longer than usual by about N minutes", and the refund note |
-  | `not_late_15` | took is less than 15 minutes longer than usual | "Within 15 minutes of usual" |
+  | Order | Verdict | When | What the page says |
+  | --- | --- | --- | --- |
+  | 1 to 3 | `not_known` | not loaded; outside service hours; a collection gap (above) | the reason, in plain words |
+  | 4 | `no_train` | no candidate arrives at B | "We saw no train make this trip in the next 90 minutes" |
+  | 5 | `not_known` | fewer than 5 comparison days | the reason, in plain words |
+  | 6 | `late_15` | took is 15 or more whole minutes longer than usual | "Longer than usual by about N minutes", and the refund note |
+  | 6 | `not_late_15` | otherwise | "Within 15 minutes of usual" |
 
   `no_train` can still come from a train the boards never showed at A or B (D75) or a broken vehicle link (D27), so its text says what was seen, not that no train ran.
 - **Strike days:** a question about a strike day gets a verdict as normal, and the page adds that TfL does not refund delays caused by strikes.
-- **Time:** T is London time. The service turns it into UTC once, with the IANA `Europe/London` zone, and turns the same clock time into UTC on each comparison day. In the hour that repeats when the clocks go back, it says the time is ambiguous and offers both readings. A time in the hour skipped in March is refused. Storage stays in UTC. This is London-time logic outside dbt, recorded as an exception in ADR-022.
+- **Time:** T is London time. The service turns it into UTC once, with the IANA `Europe/London` zone, and turns the same clock time into UTC on each comparison day. In the hour that repeats when the clocks go back, it says the time is ambiguous and offers both readings, as times with their UTC offset. A time in the hour skipped in March is refused. Storage stays in UTC. This is London-time logic outside dbt, recorded as an exception in ADR-022.
 - **Refund note** (with `late_15` only): "TfL may refund a Tube trip delayed by 15 minutes or more. It does not refund delays it says were outside its control, such as security alerts, customer incidents and bad weather, or planned works and strikes. Only TfL can decide." With a link to TfL's refunds page. To be checked against TfL's current Conditions of Carriage before launch.
 - **Never:** say a refund is owed, or treat missing data as on time or as late.
 - **Alternatives considered:**
   - **Measure from the train the passenger boarded.** Not possible: Tube timetables carry no trip ids, and the service cannot know which train someone caught.
   - **Compare with the timetable.** Not taken: the project uses timetables for scheduled headways at a stop, not for run times between stations, and the observed median already includes the normal wait.
   - **A mean instead of a median.** Not taken: one suspension in the comparison days would move a mean by several minutes.
-- **Recommendation:** accept as written. The judgements in it are the 90-minute window (longer turns more suspensions into a very large `late_15`, shorter turns them into `no_train`), the 56-day comparison, and holidays as Sundays.
+  - **Count a comparison day with no train as a very long trip.** Not taken: "usual" is meant to be an ordinary day, and a suspension on a comparison day would otherwise pull it up.
+- **Recommendation:** accept as written. The judgements in it are the 90-minute window (longer turns more suspensions into a very large `late_15`, shorter turns them into `no_train`), the 56-day comparison counted back from today, bank holidays as Sundays, and rounding down.
 
 ## Settled on 2026-12-02, with the detail
 
