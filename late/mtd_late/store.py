@@ -42,6 +42,12 @@ where roles.rolname = coalesce(%s::name, current_user)
 
 @dataclass(frozen=True)
 class DayCounts:
+    """What one day's load wrote, for its log line and load_run row.
+
+    status_intervals counts every status run that overlaps the day, so a run
+    across midnight counts on both days and a covered day never shows 0.
+    """
+
     passes: int
     status_intervals: int
     poll_gaps: int

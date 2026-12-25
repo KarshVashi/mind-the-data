@@ -76,7 +76,8 @@ create table poll_gap (
 );
 
 -- One row per line and London day loaded. A day with no row has not been
--- loaded, and a question about it is not_known.
+-- loaded, and a question about it is not_known. status_intervals counts the
+-- status runs that overlap the day, so a run across midnight counts on both.
 create table load_run (
     line_id text not null,
     london_date date not null,
