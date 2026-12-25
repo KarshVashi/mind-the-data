@@ -100,7 +100,9 @@ jobs:
           reader=$(openssl rand -hex 24)
           echo "::add-mask::$writer"
           echo "::add-mask::$reader"
-          # apt usually starts the new cluster already; start it only if it is down.
+          # The runner's postgresql-common creates no cluster on install, so make
+          # one unless it exists, then start it if it is down.
+          pg_lsclusters --no-header | awk '$1 == 18 && $2 == "main"' | grep -q . || sudo pg_createcluster 18 main
           sudo pg_ctlcluster 18 main status >/dev/null || sudo pg_ctlcluster 18 main start
           port=$(pg_lsclusters --no-header | awk '$1 == 18 && $2 == "main" {print $3}')
           test -n "$port" || { echo "::error title=No Postgres 18 cluster::pg_lsclusters shows no 18/main"; exit 1; }
