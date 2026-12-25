@@ -177,6 +177,16 @@ bootstrap-apply: ## Owner only: apply infra/bootstrap at origin/main as mtd-admi
 bootstrap-migrate-state: ## Owner only, once: move local bootstrap state into the state bucket
 	scripts/bootstrap.sh migrate-state
 
+# ---- Late-trip checker (ADR-022) -------------------------------------------
+
+.PHONY: late-serve
+late-serve: ## Run the late-trip checker on 127.0.0.1:8000 (reads LATE_DATABASE_URL)
+	$(UV_RUN) python -m mtd_late serve --host 127.0.0.1
+
+.PHONY: late-image
+late-image: ## Build the late-trip checker's image (needs Docker)
+	docker build --file late/Dockerfile --tag mtd-late .
+
 # ---- Ops ---------------------------------------------------------------------
 
 .PHONY: status
