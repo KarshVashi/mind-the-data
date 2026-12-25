@@ -21,7 +21,7 @@ The deadline is 72 hours after the item enters this inbox. Unless a section says
 
 ## Pending
 
-D1, D67, D69, D70, D74 and D75 are open. D68 was settled by the owner on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
+D1, D67, D69, D70, D74, D75 and D81 are open. D68 was settled by the owner on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
 
 ### D67. A single-weekday timetable schedule applies on that weekday only
 
@@ -303,6 +303,32 @@ D1, D67, D69, D70, D74 and D75 are open. D68 was settled by the owner on 2026-12
   - **Count a train as dropped whenever it made no pass at X, as the 17 November test did.** Not taken: on this window most of those trains were on X's board (out-of-order passes, no direction).
   - **Drop `listed_not_arriving` from the count.** Open: a train shown far out that then vanishes is still a board failure to a passenger, so it counts. The split is kept so either reading can be taken.
 - **Recommendation:** accept as implemented, as an unpublished check reported beside the Honesty Gap for 18 to 24 November. Look at Turnham Green, Northwick Park and Earl's Court before any station is named in public.
+
+### D81. Was a trip late: what "took", "usual" and the verdicts mean
+
+- **Entered:** 2026-12-25. **Class:** `never-default` (metric semantics and publishing: it decides what a passenger is told about their own trip). See ADR-022.
+- **The question:** a line, two stations on it with no change between them, and a London time in the last 28 days.
+- **Took:** from the time asked, take the trains that leave the first station within 90 minutes, following each by its vehicle id in `int_station_vehicle_passes`. Took is the earliest arrival at the second station by any of them, minus the time asked. It includes the wait on the platform, because a passenger's delay does too. A train that turns back before the second station never arrives there, so it does not count.
+- **Usual:** the median of took for the same trip at the same clock time on other days of the same kind (weekday, Saturday, Sunday) in the last 28 days. At least 5 such days are needed, or the answer is `not_known`. Days with a `held` row in `seed_industrial_action.csv` are left out of the comparison, and a question about a strike day is answered without a verdict on lateness.
+- **Longer than usual:** took minus usual, in whole minutes.
+- **TfL said:** the line's status and TfL's own words from `int_status_intervals` between the time asked and the arrival, quoted. No cause is named (D74 is unmeasured).
+- **Verdicts:**
+
+  | Verdict | When | What the page says |
+  | --- | --- | --- |
+  | `late_15` | 15 minutes or more longer than usual | "Longer than usual by about N minutes", and the refund note |
+  | `not_late_15` | less than 15 minutes longer than usual | "Within 15 minutes of usual" |
+  | `no_train` | no train made the trip within 90 minutes | "We saw no train make this trip in the next 90 minutes" |
+  | `not_known` | a gap in collection overlapping the trip, fewer than 5 days to compare, or the day not loaded yet | the reason, in plain words |
+
+- **Time:** `at` is London time. The service turns it into UTC once. In the hour that repeats when the clocks go back, it says the time is ambiguous and asks for the other reading. Storage stays in UTC.
+- **Refund note** (shown with `late_15` only): "TfL may refund a Tube trip delayed by 15 minutes or more. It does not refund delays it says were outside its control, such as security alerts, customer incidents and bad weather, or planned works and strikes. Only TfL can decide." With a link to TfL's refunds page. To be checked against TfL's current Conditions of Carriage before launch.
+- **Never:** say a refund is owed, or treat missing data as on time or as late.
+- **Alternatives considered:**
+  - **Measure from the train the passenger boarded.** Not possible: Tube timetables carry no trip ids, and the service cannot know which train someone caught.
+  - **Compare with the timetable.** Not taken: the timetable gives headways at chosen stops, not station-to-station run times, and the observed median already includes the normal wait.
+  - **A mean instead of a median.** Not taken: one suspension in 28 days would move a mean by several minutes.
+- **Recommendation:** accept as written. The one judgement in it is the 90-minute window: a longer one turns more suspensions into `late_15` with a very large figure, and a shorter one turns them into `no_train`.
 
 ## Settled on 2026-12-02, with the detail
 

@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1 and D67 to D75 are open.
+Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67 to D75 and D81 are open.
 
 ## Where things stand
 
@@ -49,6 +49,8 @@ Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | (no number yet) | In progress | Daily build fix: timetable weekday carry-forward (D79) |
+| #89 to #93 | Draft, paused | Review desk for disruption causes; paused while the late-trip checker is built |
+| (no number yet) | Proposed | Late-trip checker decision (ADR-022, D81) |
 
 ## Blockers and pending
 
@@ -64,6 +66,7 @@ Updated: 2026-12-24. Every PR updates this page. Decisions waiting on the owner 
 1. Set `OPEN_DATA_ENABLED` when you want the monthly open data to go out (runbook, "Monthly open data"); the November run is waiting.
 2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
+4. Run the late-trip count (ADR-022) on prod and record the result; then decide D81 and ADR-022.
 
 ## Upcoming dated checks
 
