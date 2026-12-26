@@ -5,7 +5,7 @@ Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner 
 ## Where things stand
 
 - The collector has run since 2026-11-04. Since the M8 deploy it also polls `Line/{id}/Arrivals` for every line each minute.
-- Weekly publishing is live: H12 is done and `PUBLISH_ENABLED` is set. `publish-weekly` ran on schedule on 23 and 30 November and succeeded.
+- Weekly publishing is live: H12 is done and `PUBLISH_ENABLED` is set. `publish-weekly` has run every Monday through 21 December (week 51). The site still shows week 48: see Blockers.
 - `OPEN_DATA_ENABLED` is not set, so no monthly open data has gone out. The first run (November) waits on that variable.
 - `STATIONS_PUBLISH_ENABLED` is set: W48 station files were published on 2026-12-03 at 01:44 UTC (509 stations, 338 measured).
 - **The daily build is green again.** `transform-daily` failed on 30 November and 1 December on `assert_measurement_station_weekdays_have_a_schedule`; the timetable weekday carry-forward (D79, #71) fixed it, and the prod rebuild on 3 December passed with no errors. Week 48 was republished on 3 December with measured figures, station, step-free and journey files.

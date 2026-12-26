@@ -14,7 +14,7 @@ The headline is the **Honesty Gap**: hours in which a line showed Good Service w
 ## Engineering highlights
 
 - CI runs the pre-commit hygiene hooks and `make check` (ruff, mypy, tests, sqlfluff, dbt parse, terraform validate, tflint): [.github/workflows/ci.yml](.github/workflows/ci.yml), [Makefile](Makefile).
-- Over 600 test functions (605 counted) in [tests/](tests/), running on recorded fixtures with no calls to TfL or AWS; mypy runs in strict mode over `src` and `tests` ([pyproject.toml](pyproject.toml)).
+- Over 750 test functions (765 counted, 1,570 cases with parametrisation) in [tests/](tests/), running on recorded fixtures with no calls to TfL or AWS; mypy runs in strict mode over `src` and `tests` ([pyproject.toml](pyproject.toml)).
 - Terraform modules for the CI roles assumed through GitHub OIDC and for the CloudWatch alarms: [infra/modules/ci_role/](infra/modules/ci_role/), [infra/modules/alarms/](infra/modules/alarms/).
 - dbt models with unit tests on hand-built inputs and singular data tests: [transform/models/marts/_unit_tests.yml](transform/models/marts/_unit_tests.yml), [transform/tests/](transform/tests/).
 - A quality-gate test at `error` severity stops the daily dbt build rather than publishing measured numbers from a bad inference: [transform/tests/assert_measured_hours_pass_the_gate.sql](transform/tests/assert_measured_hours_pass_the_gate.sql).
@@ -108,14 +108,16 @@ See [docs/STATUS.md](docs/STATUS.md) for detail.
 - **Collecting** every minute since 4 November 2026.
 - **Declared view** (Disruption Index): built and running daily in prod.
 - **Measured view** (Experienced Reliability, Honesty Gap): built, and its quality gate now passes under ADR-014 (87.1% of judged core-station Tube hours in band on 9 to 13 November against 80%). Week 48 was published with measured figures; Circle and Hammersmith & City are withheld (D52).
-- **Publishing:** export, share cards, R2 upload and the weekly workflow are built, and the owner has agreed to publish with provisional labels (D36). Weekly publishing is live at [karshvashi.com/tube/](https://karshvashi.com/tube/): the Cloudflare setup (runbook, H12) is done.
+- **Publishing:** export, share cards, R2 upload and the weekly workflow are built, and the owner has agreed to publish with provisional labels (D36). Weekly publishing is live: each Monday's files go to `data.karshvashi.com` (week 51 is the latest). The site at [karshvashi.com/tube/](https://karshvashi.com/tube/) still shows week 48 until its weekly data refresh is unblocked (STATUS, Blockers).
+- **League mechanics:** divisions, the season table, the strikes-excluded league and the sensitivity analysis are built (M6).
+- **Late-trip checker** (ADR-022, proposed): built and running on the Central line, loaded nightly; not announced until its accuracy check is done.
 - **Operations:** weekly Iceberg maintenance, a full refresh through CI, and the monthly open dataset are built. The open data is licensed CC BY 4.0 (D63); it goes out once `OPEN_DATA_ENABLED` is set (H12 is done).
 
 ## What's next
 
 - Re-run the measured view's quality gate review now that eight more Tube lines link by vehicle id (D27).
-- League mechanics: monthly divisions with promotion and relegation, a season table from April, a strikes-excluded variant, and a sensitivity analysis of the weights.
-- The cost report for the first full month (December), replacing the partial-month projection.
+- Late-trip checker: the accuracy check, then the owner's decision on ADR-022 and D81, then weekend answers once the store holds six weeks of each kind of day.
+- The December cost report, the first month with every-station collection running throughout (November's is in [docs/cost.md](docs/cost.md)).
 - Later: passenger weighting from station entry and exit counts, scaling part suspensions by the affected section, a cause breakdown of disruption reasons, and validation against TfL's own operated-trips figures.
 
 ## Licence
