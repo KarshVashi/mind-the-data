@@ -36,6 +36,7 @@ TfL API ──every minute──► Lambda poller ──► S3 raw (gzipped NDJS
 2. A daily GitHub Actions job runs dbt on Athena, turning raw snapshots into Iceberg tables: the status of every line in every minute, incidents, inferred train arrivals, headways against the timetable, and daily and weekly scores per line.
 3. Every Monday a second job exports the latest complete week as schema-validated JSON, renders share cards in headless Chromium, uploads both to Cloudflare R2 and triggers a rebuild of the website.
 4. On the 2nd of each month the same job publishes the month as an open dataset: minute-level declared status and the daily and weekly facts, as Parquet, with a README and a checksummed manifest.
+5. The daily job also copies the Central line's station passes into a small Postgres store, which a read-only web service uses to answer "was my train really late?" for one trip at a time ([methodology](docs/methodology.md#late-trip-checker), ADR-022, proposed).
 
 It is designed to run for under £5 a month, unattended, with CloudWatch alarms and daily health checks. November, the first full month, cost 5.88 USD with VAT (4.90 before), above the plan's estimate ([docs/cost.md](docs/cost.md)). Every Sunday the staging tables are compacted and vacuumed.
 
@@ -79,6 +80,7 @@ That writes the league, line, methodology and index JSON files, validated agains
 | `transform/` | dbt project (Athena, Iceberg): seeds, staging, intermediate, marts, tests |
 | `infra/` | Terraform: `bootstrap/` (human-applied CI roles), `modules/`, `envs/prod/` |
 | `config/` | lines and measurement stations |
+| `late/`, `pg/` | late-trip checker: the store's load, the web service and its image, and shared Postgres helpers |
 | `tests/` | unit and integration tests, recorded fixtures |
 | `docs/` | architecture, methodology, runbook, ADRs, decisions, data-quality reviews |
 

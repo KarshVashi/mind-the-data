@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67 to D75 and D81 are open.
+Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67 to D75 and D81 are open.
 
 ## Where things stand
 
@@ -42,6 +42,9 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | #66 | Station, journey and step-free files behind flags |
 | #94 | Late-trip checker decision and the go/no-go count (ADR-022 and D81, merged as proposed) |
 | #95 | Late-trip checker: store, daily load, API, page and image; live at late.karshvashi.com since 25 December |
+| #96 | Late-trip checker go-live fixes: lookups in about 0.2 s, tests on Postgres 18, a notice before the first load |
+| #97 | Late-trip checker page: the answer leads with Yes or No, figures and bars, colour by verdict |
+| #98 | Late-trip checker: style sheet named by its content, TfL's status text trimmed |
 | #38, #39, #59, #65 | Dependency bumps |
 
 ## Open PRs
@@ -52,7 +55,6 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | #89 to #93 | Draft, paused | Review desk for disruption causes; paused pending ADR-022 |
-| #96 | Open | Late-trip checker go-live fixes: tests on Postgres 18, a notice before the first load |
 
 ## Blockers and pending
 
@@ -69,7 +71,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
 4. Decide D81 and ADR-022, merged as proposed in #94. The go/no-go count on prod is recorded in ADR-022: go, on the Central line.
-5. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). Do the 10-trip accuracy check before telling anyone about the page.
+5. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). The first load ran the same day: 38 days, 17 November to 24 December, about 147 MB. The page is reachable but not announced: do the 10-trip accuracy check before telling anyone about it.
 
 ## Upcoming dated checks
 
