@@ -72,7 +72,7 @@ Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner 
 2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
 4. Decide D81 and ADR-022, merged as proposed in #94. The go/no-go count on prod is recorded in ADR-022: go, on the Central line.
-5. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). The first load ran the same day: 38 days, 17 November to 24 December, about 147 MB. The page is reachable but not announced: do the 10-trip accuracy check before telling anyone about it.
+5. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). The first load ran the same day: 38 days, 17 November to 24 December, about 147 MB. The page is reachable but not announced: do the 10-trip accuracy check before telling anyone about it. A consistency check against TfL's own incident reports is in [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md): every Yes came during a reported incident, and weekend questions get Not known until early January.
 
 ## Upcoming dated checks
 
