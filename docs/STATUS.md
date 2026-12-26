@@ -58,6 +58,7 @@ Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner 
 
 ## Blockers and pending
 
+- **Website stuck at week 48.** Publishing is fine: `data.karshvashi.com` lists week 51 as the latest. The site reads a committed snapshot that its weekly refresh updates through a pull request. Since 8 December the refresh has failed at that last step: GitHub Actions is not permitted to create pull requests in the website repository. Its branches `chore/tube-data-2026-W49` to `W51` are pushed, with the checks run. Owner: allow Actions to create pull requests there, and merge a pull request from `chore/tube-data-2026-W51`.
 - **Daily build** (above). Until it is fixed and prod is rebuilt, treat the tables built after 29 November as unverified.
 - **M8 acceptance:** the one full ISO week of network-wide data is W48 (23 to 29 November); poll completeness and latency pass (see the data-quality page). The W48 station gate result is recorded in the data-quality page (338 of 509 stations measured) and the station files are published.
 - **Industrial action seed:** `rmt-tube-2026-11-26` is recorded as `held`. The RMT suspended the 17-18 and 19-20 December and 4-5 and 6-7 January strikes (Personnel Today, 16 December); those rows are now `called_off`. The next build and publish restate week 51's strikes-excluded table with those days back in (D39); share cards already posted are not redrawn.
