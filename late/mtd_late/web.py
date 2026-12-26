@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path as PathLib
 from typing import Annotated
 
 import psycopg
@@ -22,9 +23,12 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
 from mtd_late.lookup import Answer, Refused, Said, StationInfo, answer, line_stations, message
-from mtd_late.page import STYLE, Problem, render
+from mtd_late.page import SHARE_IMAGE, STYLE, Problem, render
 from mtd_late.store import can_do_more_than_read
 from mtd_pg.migrate import connect
+
+# The picture link previews show (page.SHARE_IMAGE); read once, at start-up.
+SHARE_PNG = (PathLib(__file__).parent / "share.png").read_bytes()
 
 log = logging.getLogger("mtd_late.web")
 
@@ -345,6 +349,12 @@ def create_app(
             problem=problem,
         )
         return HTMLResponse(html, status_code=status, headers=headers)
+
+    @app.get(SHARE_IMAGE)
+    def share_image() -> Response:
+        return Response(
+            SHARE_PNG, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"}
+        )
 
     @app.get("/style.css")
     def style() -> Response:

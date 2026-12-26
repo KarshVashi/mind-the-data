@@ -386,6 +386,39 @@ def test_the_page_names_its_style_sheet_by_its_content() -> None:
     assert versioned.text == page.STYLE
 
 
+def test_the_page_carries_a_share_preview() -> None:
+    html = get(create_app(None), "/").text
+    assert f'<meta property="og:title" content="{page.TITLE}">' in html
+    assert f'<meta property="og:image" content="{page.SITE_URL}{page.SHARE_IMAGE}">' in html
+    assert '<meta name="twitter:card" content="summary_large_image">' in html
+    assert "TfL&#x27;s own arrival boards" in html
+    # og:url would point a shared answer's preview at the front page.
+    assert "og:url" not in html
+
+
+def test_a_shared_answer_previews_its_verdict(app: FastAPI) -> None:
+    late = get(app, "/", trip()).text
+    assert (
+        '<meta property="og:description" content="Yes. Stratford to Oxford Circus at 08:25 on '
+        "Thursday 10 December: longer than usual by 15 minutes or more "
+        '(took 45 minutes, usually 25 minutes).">'
+    ) in late
+    calm = get(app, "/", trip(at="2026-12-10T07:25")).text
+    assert 'content="No. Stratford to Oxford Circus at 07:25 on Thursday 10 December' in calm
+    # Not known says what the page does, not a verdict.
+    unknown = get(app, "/", trip(at="2026-12-06T12:00")).text
+    assert f'<meta name="description" content="{page._e(page.DESCRIPTION)}">' in unknown
+
+
+def test_the_share_image_is_a_1200_by_630_png() -> None:
+    response = get(create_app(None), page.SHARE_IMAGE)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    body = response.content
+    assert body[:8] == b"\x89PNG\r\n\x1a\n"
+    assert (int.from_bytes(body[16:20]), int.from_bytes(body[20:24])) == (1200, 630)
+
+
 # ---- headers and logs ------------------------------------------------------------------
 
 
