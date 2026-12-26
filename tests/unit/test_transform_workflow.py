@@ -184,15 +184,21 @@ def test_station_models_build_in_their_own_step() -> None:
 def test_late_load_options(env: dict[str, str], days: str, reload: str, tmp_path: Path) -> None:
     rc, out, log = run_step("late", env, tmp_path)
     assert rc == 0, log
-    assert out == {"late_days": days, "late_reload": reload}
+    assert out == {"late_days": days, "late_reload": reload, "late_skip": "false"}
 
 
 @pytest.mark.parametrize("days", ["0", "57", "100", "-1", "3 --reload", "$(id)", "1e1", " "])
-def test_late_load_options_refuse(days: str, tmp_path: Path) -> None:
-    env = {"EVENT": "workflow_dispatch", "LATE_DAYS_INPUT": days}
-    rc, _, log = run_step("late", env, tmp_path)
-    assert rc == 1
-    assert "Bad late_days" in log
+def test_a_bad_late_days_skips_only_the_load(days: str, tmp_path: Path) -> None:
+    env = {"EVENT": "workflow_dispatch", "LATE_DAYS_INPUT": days, "LATE_RELOAD_INPUT": "true"}
+    rc, out, log = run_step("late", env, tmp_path)
+    # The gate still passes, so the league and station builds run.
+    assert rc == 0, log
+    assert "::warning title=Bad late_days::" in log
+    assert out == {"late_days": "0", "late_reload": "false", "late_skip": "true"}
+    assert (
+        "needs.gate.outputs.late_skip != 'true'"
+        in step("build", "name", "load late-trip store")["if"]
+    )
 
 
 def test_late_load_is_last_and_never_fails_the_job() -> None:

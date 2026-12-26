@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67 to D75 and D81 are open.
+Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67, D69, D70, D74 and D75 are open.
 
 ## Where things stand
 
@@ -54,7 +54,7 @@ Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner 
 | #53 | Draft | Collect lifts, live busyness, BikePoint and status ahead (ADR-019) |
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
-| #89 to #93 | Draft, paused | Review desk for disruption causes; paused pending ADR-022 |
+| #89 to #93 | Draft, paused | Review desk for disruption causes; paused by the owner |
 
 ## Blockers and pending
 
@@ -71,8 +71,7 @@ Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner 
 1. Set `OPEN_DATA_ENABLED` when you want the monthly open data to go out (runbook, "Monthly open data"); the November run is waiting.
 2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
-4. Decide D81 and ADR-022, merged as proposed in #94. The go/no-go count on prod is recorded in ADR-022: go, on the Central line.
-5. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). The first load ran the same day: 38 days, 17 November to 24 December, about 147 MB. The page is reachable but not announced: do the 10-trip accuracy check before telling anyone about it. A consistency check against TfL's own incident reports is in [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md): every Yes came during a reported incident, and weekend questions get Not known until early January.
+4. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). The first load ran the same day: 38 days, 17 November to 24 December, about 147 MB. ADR-022 and D81 were accepted on 2026-12-26. The check before launch, against TfL's own incident reports, is in [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md): every Yes came during a reported incident. The page is reachable but not announced. Before linking it: check the refund note against TfL's current Conditions of Carriage, and wait until weekend questions get answers: Saturdays from the run on 27 December (once Saturday 26 December is loaded), Sundays from the run on 28 December.
 
 ## Upcoming dated checks
 

@@ -21,7 +21,7 @@ The deadline is 72 hours after the item enters this inbox. Unless a section says
 
 ## Pending
 
-D1, D67, D69, D70, D74, D75 and D81 are open. D68 was settled by the owner on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
+D1, D67, D69, D70, D74 and D75 are open. D81 was settled by the owner on 2026-12-26, D68 on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
 
 ### D67. A single-weekday timetable schedule applies on that weekday only
 
@@ -307,8 +307,15 @@ D1, D67, D69, D70, D74, D75 and D81 are open. D68 was settled by the owner on 20
 ### D81. Was a trip late: what "took", "usual" and the verdicts mean
 
 - **Entered:** 2026-12-25. **Deadline:** 2026-12-28 12:00 UTC, as a reminder only. **Class:** `never-default` (metric semantics and publishing: it decides what a passenger is told about their own trip). **Default:** none. See ADR-022.
+- **Settled 2026-12-26 (owner):** accepted as written, with the questions from review decided as recommended:
+  - **Trains that turn back:** D81's rule stands (Took, step 2). In the check against TfL's incident reports, the longest delays all match reported suspensions, with no sign of a turned-back train read as one slow ride.
+  - **Strike note:** shown on every day whose strike is `held`, `announced` or `outcome_unknown`, the days left out of usual. It says a strike was called, which is true whether or not it went ahead.
+  - **Late heading:** "Longer than usual by 15 minutes or more", not "Late", since usual is what trains did on other days, not TfL's timetable.
+  - **A No on a strike or disruption day** keeps the No colour. The word answers the time question; TfL's words and the strike note sit under it.
+  - **A bad `late_days` input** to a manual `transform-daily` skips only the late-trip load, with a warning, so the league and station builds still run.
+  - **Before launch:** a check against TfL's incident reports replaces the 10-trip check (ADR-022, Consequences).
 - **The question:** a line, two stations A and B on it with no change between them, and a London time T from 28 days ago up to now.
-- **Pass times are predictions.** `pass_time` in `int_station_vehicle_passes` is the expected arrival at the train's last sighting on the boards, not an observed arrival. It is used as the time the train was at the station for both A and B. The error is about a minute either way, and it is part of the owner's 10-trip check before launch.
+- **Pass times are predictions.** `pass_time` in `int_station_vehicle_passes` is the expected arrival at the train's last sighting on the boards, not an observed arrival. It is used as the time the train was at the station for both A and B. The error is about a minute either way. The check before launch (ADR-022) tests the verdicts against TfL's incident reports, not the minutes, so the page says times are estimates to about a minute.
 - **Which pairs:** B must follow A on at least one of the line's ordered routes, in its latest route sequences; the directions in which it does are the trip's directions. Otherwise there is no direct train and the question is refused (422). A pair with an end of the line at either end (`is_terminus` in `dim_line_station_role`) is also refused in the first version: a train ending its run there carries no direction and gets no pass (D65), and a train starting there sits on the board before it leaves, so neither time is reliable. The count in ADR-022 showed the effect on the Victoria line at Walthamstow Central.
 - **Took:**
   1. A candidate is a pass at A in one of the trip's directions with `pass_time` from T (inclusive) to T + 90 minutes (exclusive).

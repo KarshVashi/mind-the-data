@@ -470,7 +470,7 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D74 | Disruption causes as TfL names them, not root causes (not published) | declared (pending) |
 | D75 | Board dropouts: a train seen either side of a station but not at it | station views, not published (pending) |
 | D79 | A timetable that drops weekdays keeps the earlier schedule for them | measured, stations (decided) |
-| [ADR-022](adr/022-late-trip-checker.md), D81 | Late-trip checker: which trips, what took and usual mean, when it cannot say | late-trip checker (proposed) |
+| [ADR-022](adr/022-late-trip-checker.md), D81 | Late-trip checker: which trips, what took and usual mean, when it cannot say | late-trip checker (decided 2026-12-26) |
 | [ADR-015](adr/015-divisions-seed-from-two-weeks.md), D56 | Divisions seeded from two weeks, provisional | declared, publishing (decided) |
 | D57 | Division size, monthly measure, promotion and relegation | declared, publishing (decided) |
 | D58 | Season table, April to March | declared, publishing (decided) |
@@ -482,7 +482,7 @@ The weights for the status codes the plan names, and the time-band weights, are 
 
 ## Late-trip checker
 
-**Status: proposed (ADR-022, D81).** "Was my train really late?" answers one question about one trip in the last 28 days: took longer than usual by 15 minutes or more, or not. It reads the station passes the station views are built from (M8) and infers nothing of its own. The first version covers the Central line only.
+**Status: accepted on 2026-12-26 (ADR-022, D81).** "Was my train really late?" answers one question about one trip in the last 28 days: took longer than usual by 15 minutes or more, or not. It reads the station passes the station views are built from (M8) and infers nothing of its own. The first version covers the Central line only.
 
 ### The answer
 

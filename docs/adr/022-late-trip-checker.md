@@ -1,7 +1,7 @@
 # ADR-022: A small public service to check whether a trip was late
 
 Date: 2026-12-25
-Status: proposed
+Status: accepted (owner, 2026-12-26)
 
 ## Context
 
@@ -74,6 +74,6 @@ The meaning of each answer (took, usual, longer than usual, and the four verdict
 - The draft ADR-018's "no second platform" line no longer holds for the project as a whole. If ADR-018 is revived, it should say that it adds no platform of its own, rather than that none may be added.
 - The project gains two outside accounts, two database users and one DNS record, all set up by the owner. A runbook section covers loading a missed day, switching the page off and changing a password.
 - The free plans sleep when idle. The first question after a quiet spell can take about a minute while the service and database wake.
-- The refund wording on the page must be checked against TfL's current Conditions of Carriage before launch.
-- Before it is linked from the website, the answers are compared with at least 10 of the owner's own trips. If fewer than 7 of the 10 are within 5 minutes, it does not launch until the reason is found. Only the totals go in the repo.
+- Before launch (owner, 2026-12-26): the refund wording on the page is checked against TfL's current Conditions of Carriage, and weekend questions can be answered, which needs six loaded days of each kind.
+- Before it is linked from the website, its answers are checked against TfL's own incident reports (owner, 2026-12-26, in place of the 10-trip check first planned here, since the owner has too few remembered Central line trips): a Yes must point at a reported incident, and ordinary times must not give one. The first run is in [the data-quality page](../data-quality/2026-12-26-late-trip-checker.md): 114 Yes answers, all during reported disruption, none at 235 answered ordinary times. That shows the verdicts line up with real incidents; it does not show that took is right to the minute, so the page says times are estimates to about a minute. Only the totals go in the repo.
 - Revisit after the first month live: database size, wake time, and whether anyone uses it.

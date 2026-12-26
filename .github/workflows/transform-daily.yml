@@ -40,7 +40,7 @@ on:
         type: boolean
         default: false
       late_days:
-        description: "Days back the late-trip load covers, 1 to 56 (the newest 3 are always reread)"
+        description: "Days back the late-trip load covers, 1 to 56 (the newest 3 are always reread); any other value skips the load"
         required: false
         default: "56"
       late_reload:
@@ -68,6 +68,7 @@ jobs:
       select: ${{ steps.options.outputs.select }}
       late_days: ${{ steps.late.outputs.late_days }}
       late_reload: ${{ steps.late.outputs.late_reload }}
+      late_skip: ${{ steps.late.outputs.late_skip }}
     steps:
       # Decided by the slot that fired, not the start time, so a run GitHub
       # starts late still builds. Clocks change at 01:00 UTC, before either slot.
@@ -144,20 +145,26 @@ jobs:
         run: |
           days=56
           reload=false
+          skip=false
           if [ "$EVENT" = "workflow_dispatch" ]; then
             days="${LATE_DAYS_INPUT:-56}"
+            # A typo here skips only the late-trip load (owner, 2026-12-26):
+            # the league and station builds still run.
             if ! [[ "$days" =~ ^[0-9]{1,2}$ ]] || [ $((10#$days)) -lt 1 ] || [ $((10#$days)) -gt 56 ]; then
-              echo "::error title=Bad late_days::late_days must be a whole number from 1 to 56."
-              exit 1
+              echo "::warning title=Bad late_days::late_days must be a whole number from 1 to 56, so the late-trip load is skipped this run."
+              days=0
+              skip=true
+            else
+              days=$((10#$days))
             fi
-            days=$((10#$days))
-            if [ "$LATE_RELOAD_INPUT" = "true" ]; then
+            if [ "$skip" = "false" ] && [ "$LATE_RELOAD_INPUT" = "true" ]; then
               reload=true
             fi
           fi
-          echo "late_days=$days late_reload=$reload"
+          echo "late_days=$days late_reload=$reload late_skip=$skip"
           echo "late_days=$days" >> "$GITHUB_OUTPUT"
           echo "late_reload=$reload" >> "$GITHUB_OUTPUT"
+          echo "late_skip=$skip" >> "$GITHUB_OUTPUT"
 
   not-configured:
     needs: gate
@@ -302,7 +309,7 @@ jobs:
       # that times out keeps the days it finished.
       - name: load late-trip store
         id: late_load
-        if: ${{ !cancelled() && steps.station_build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.station_build.outcome == 'success' && needs.gate.outputs.late_skip != 'true' }}
         continue-on-error: true
         timeout-minutes: 20
         env:
