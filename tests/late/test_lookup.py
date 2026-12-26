@@ -419,6 +419,39 @@ def test_tfl_said_is_quoted_in_order_and_merged(conn: Conn) -> None:
     assert result.status_not_recorded is False
 
 
+def test_tfl_said_is_trimmed(conn: Conn) -> None:
+    december(conn)
+    add_status(
+        conn,
+        at(ASKED_DAY, "06:00"),
+        at(ASKED_DAY, "11:00"),
+        "Minor Delays ",
+        "Central Line: Minor delays  due to train cancellations. ",
+    )
+    assert [(s.status, s.reason) for s in ask(conn).tfl_said] == [
+        ("Minor Delays", "Central Line: Minor delays due to train cancellations."),
+    ]
+
+
+def test_runs_that_differ_only_in_spacing_merge(conn: Conn) -> None:
+    december(conn)
+    add_status(
+        conn, at(ASKED_DAY, "06:00"), at(ASKED_DAY, "08:40"), "Minor Delays", "Signal failure. "
+    )
+    add_status(
+        conn, at(ASKED_DAY, "08:40"), at(ASKED_DAY, "11:00"), "Minor Delays", "Signal failure."
+    )
+    said = ask(conn).tfl_said
+    assert [(s.status, s.reason) for s in said] == [("Minor Delays", "Signal failure.")]
+    assert said[0].ends_at == at(ASKED_DAY, "11:00")
+
+
+def test_a_blank_reason_is_no_reason(conn: Conn) -> None:
+    december(conn)
+    add_status(conn, at(ASKED_DAY, "06:00"), at(ASKED_DAY, "11:00"), "Good Service", "  ")
+    assert [(s.status, s.reason) for s in ask(conn).tfl_said] == [("Good Service", None)]
+
+
 def test_status_not_recorded_is_said(conn: Conn) -> None:
     december(conn)
     add_status(conn, at(ASKED_DAY, "06:00"), at(ASKED_DAY, "08:30"))

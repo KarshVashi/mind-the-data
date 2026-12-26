@@ -10,6 +10,7 @@ decides.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from hashlib import sha256
 from html import escape
 from math import floor
 from urllib.parse import urlencode
@@ -115,6 +116,11 @@ footer p { margin: 0.35rem 0; }
 # The content security policy allows no style attributes, so bar lengths are
 # classes: one per whole percent, for the fill's width and the mark's place.
 STYLE += "".join(f".w{n} {{ width: {n}%; }}\n.at{n} {{ left: {n}%; }}\n" for n in range(101))
+
+# Browsers keep the style sheet for a day. Naming it by its content means a new
+# design reaches them at once, instead of old styles meeting new markup.
+STYLE_VERSION = sha256(STYLE.encode()).hexdigest()[:12]
+STYLE_HREF = f"/style.css?v={STYLE_VERSION}"
 
 
 @dataclass(frozen=True)
@@ -410,7 +416,7 @@ def render(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{TITLE}</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="{STYLE_HREF}">
 </head>
 <body{body_class}>
 <main>
