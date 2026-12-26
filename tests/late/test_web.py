@@ -386,6 +386,90 @@ def test_the_page_names_its_style_sheet_by_its_content() -> None:
     assert versioned.text == page.STYLE
 
 
+def test_the_page_carries_a_share_preview(app: FastAPI) -> None:
+    html = get(app, "/").text
+    assert f'<meta property="og:title" content="{page.TITLE}">' in html
+    assert f'<meta property="og:image" content="{page.SITE_URL}{page.SHARE_IMAGE_HREF}">' in html
+    assert '<meta name="twitter:card" content="summary_large_image">' in html
+    assert f'<meta name="description" content="{page._e(page.DESCRIPTION)}">' in html
+    # og:url would point a shared answer's preview at the front page.
+    assert "og:url" not in html
+
+
+def test_an_outage_never_previews_a_verdict() -> None:
+    html = get(down(), "/", trip()).text
+    assert f'<meta property="og:description" content="{page._e(page.DESCRIPTION)}">' in html
+
+
+def test_a_shared_answer_previews_its_verdict(app: FastAPI) -> None:
+    late = get(app, "/", trip()).text
+    assert (
+        '<meta property="og:description" content="Yes. Stratford to Oxford Circus at 08:25 on '
+        "Thursday 10 December: longer than usual by 15 minutes or more "
+        '(took 45 minutes, usually 25 minutes).">'
+    ) in late
+    calm = get(app, "/", trip(at="2026-12-10T07:25")).text
+    assert 'content="No. Stratford to Oxford Circus at 07:25 on Thursday 10 December' in calm
+    # Not known, and a refused question, say what the page does, not a verdict.
+    for params in (trip(at="2026-12-06T12:00"), trip(to="940GZZLUNOPE")):
+        html = get(app, "/", params).text
+        assert f'<meta name="description" content="{page._e(page.DESCRIPTION)}">' in html
+
+
+def test_the_preview_escapes_station_names_once() -> None:
+    bush = StationInfo("940GZZLUSBC", "Shepherd's Bush (Central)", False, 0)
+    lvt = StationInfo("940GZZLULVT", "Liverpool Street", False, 0)
+    asked = datetime(2026, 12, 9, 10, 2, tzinfo=UTC)
+    common = {
+        "line_id": "central",
+        "from_station": bush,
+        "to_station": lvt,
+        "asked_at": asked,
+        "compared_days": 24,
+        "tfl_said": (),
+        "day_kind": "weekday",
+        "data_to": date(2026, 12, 25),
+    }
+    late = Answer(
+        verdict="late_15",
+        took=timedelta(minutes=65, seconds=18),
+        usual=timedelta(minutes=24),
+        late_minutes=41,
+        arrived_at=asked + timedelta(minutes=65, seconds=18),
+        **common,  # type: ignore[arg-type]
+    )
+    html = page.render(now=NOW, result=late)
+    assert (
+        'content="Yes. Shepherd&#x27;s Bush (Central) to Liverpool Street at 10:02 on '
+        "Wednesday 9 December: longer than usual by 15 minutes or more "
+        '(took 65 minutes, usually 24 minutes)."'
+    ) in html
+    no_train = Answer(
+        verdict="no_train",
+        **common,  # type: ignore[arg-type]
+    )
+    assert f'content="{page._e(page.DESCRIPTION)}"' in page.render(now=NOW, result=no_train)
+
+
+def test_the_page_and_picture_answer_head_requests() -> None:
+    async def head(path: str) -> int:
+        transport = httpx.ASGITransport(app=create_app(None))
+        async with httpx.AsyncClient(transport=transport, base_url="http://late.test") as client:
+            return (await client.head(path)).status_code
+
+    assert asyncio.run(head(page.SHARE_IMAGE)) == 200
+    assert asyncio.run(head("/")) == 503
+
+
+def test_the_share_image_is_a_1200_by_630_png() -> None:
+    response = get(create_app(None), page.SHARE_IMAGE)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    body = response.content
+    assert body[:8] == b"\x89PNG\r\n\x1a\n"
+    assert (int.from_bytes(body[16:20]), int.from_bytes(body[20:24])) == (1200, 630)
+
+
 # ---- headers and logs ------------------------------------------------------------------
 
 

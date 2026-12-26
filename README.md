@@ -110,13 +110,13 @@ See [docs/STATUS.md](docs/STATUS.md) for detail.
 - **Measured view** (Experienced Reliability, Honesty Gap): built, and its quality gate now passes under ADR-014 (87.1% of judged core-station Tube hours in band on 9 to 13 November against 80%). Week 48 was published with measured figures; Circle and Hammersmith & City are withheld (D52).
 - **Publishing:** export, share cards, R2 upload and the weekly workflow are built, and the owner has agreed to publish with provisional labels (D36). Weekly publishing is live: each Monday's files go to `data.karshvashi.com` (week 51 is the latest). The site at [karshvashi.com/tube/](https://karshvashi.com/tube/) still shows week 48 until its weekly data refresh is unblocked (STATUS, Blockers).
 - **League mechanics:** divisions, the season table, the strikes-excluded league and the sensitivity analysis are built (M6).
-- **Late-trip checker** (ADR-022): built and running on the Central line, loaded nightly. Its verdicts match TfL's incident reports; it is not announced until weekend questions can be answered, from about 28 December.
+- **Late-trip checker** (ADR-022): live at [late.karshvashi.com](https://late.karshvashi.com) for the Central line, loaded nightly, for trips in the last 28 days (weekend trips from 28 December, once six of each kind of day are loaded). Its verdicts match TfL's incident reports ([data quality](docs/data-quality/2026-12-26-late-trip-checker.md)). A shared answer previews its own verdict.
 - **Operations:** weekly Iceberg maintenance, a full refresh through CI, and the monthly open dataset are built. The open data is licensed CC BY 4.0 (D63); it goes out once `OPEN_DATA_ENABLED` is set (H12 is done).
 
 ## What's next
 
 - Re-run the measured view's quality gate review now that eight more Tube lines link by vehicle id (D27).
-- Late-trip checker: launch once weekend questions can be answered (from about 28 December), then revisit after a month live, before any second line.
+- Late-trip checker: revisit after a month live, before any second line.
 - The December cost report, the first month with every-station collection running throughout (November's is in [docs/cost.md](docs/cost.md)).
 - Later: passenger weighting from station entry and exit counts, scaling part suspensions by the affected section, a cause breakdown of disruption reasons, and validation against TfL's own operated-trips figures.
 

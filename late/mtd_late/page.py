@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from hashlib import sha256
 from html import escape
 from math import floor
+from pathlib import Path
 from urllib.parse import urlencode
 
 from mtd_late.londontime import london, readings
@@ -21,6 +22,19 @@ from mtd_late.lookup import ASK_BACK, KIND_PLURAL, MINUTE, Answer, StationInfo, 
 TITLE = "Was my train really late?"
 NOTHING_LOADED = "No days are loaded yet, so there are no stations to pick. Check back later."
 REFUNDS_URL = "https://tfl.gov.uk/how-to-pay/refunds"
+# Share previews need absolute addresses: LinkedIn and others fetch the image
+# from the public site, whichever host rendered the page.
+SITE_URL = "https://late.karshvashi.com"
+SHARE_IMAGE = "/share.png"
+SHARE_PNG = (Path(__file__).parent / "share.png").read_bytes()
+# Named by content like the style sheet, so a new picture reaches new link fetches.
+SHARE_IMAGE_HREF = f"{SHARE_IMAGE}?v={sha256(SHARE_PNG).hexdigest()[:12]}"
+SHARE_ALT = "Was my train really late? A trip checker that answers yes or no."
+DESCRIPTION = (
+    "Pick two stations and the time you set off. It checks the trains TfL's own "
+    "arrival boards showed and says whether your trip took 15 minutes or more longer "
+    "than usual."
+)
 METHOD_URL = (
     "https://github.com/KarshVashi/mind-the-data/blob/main/docs/methodology.md#late-trip-checker"
 )
@@ -380,6 +394,41 @@ def _problem(problem: Problem, question: dict[str, str]) -> str:
     return f'<section class="card problem" aria-labelledby="problem">\n<h2 id="problem">Sorry</h2>\n{body}\n</section>'
 
 
+def _share_text(result: Answer | None, now: datetime) -> str:
+    """What a shared link says: the verdict for an answer, else what the page does."""
+    if result is None or result.verdict not in ("late_15", "not_late_15"):
+        return DESCRIPTION
+    trip = (
+        f"{result.from_station.name} to {result.to_station.name} at "
+        f"{_asked_clock(result.asked_at)} on {_day(result.asked_at, now)}"
+    )
+    text = f"{WORDS[result.verdict]}. {trip}: {HEADINGS[result.verdict].lower()}"
+    if result.took is not None and result.late_minutes is not None:
+        took = _whole_minutes(result.took)
+        text += f" (took {_minutes(took)}, usually {_minutes(took - result.late_minutes)})"
+    return text + "."
+
+
+def _share(result: Answer | None, now: datetime) -> str:
+    # No og:url: it would send a shared answer's preview to the front page.
+    text = _e(_share_text(result, now))
+    image = f"{SITE_URL}{SHARE_IMAGE_HREF}"
+    return "\n".join(
+        (
+            f'<meta name="description" content="{text}">',
+            '<meta property="og:type" content="website">',
+            '<meta property="og:site_name" content="Was my train really late?">',
+            f'<meta property="og:title" content="{TITLE}">',
+            f'<meta property="og:description" content="{text}">',
+            f'<meta property="og:image" content="{image}">',
+            '<meta property="og:image:width" content="1200">',
+            '<meta property="og:image:height" content="630">',
+            f'<meta property="og:image:alt" content="{SHARE_ALT}">',
+            '<meta name="twitter:card" content="summary_large_image">',
+        )
+    )
+
+
 def render(
     *,
     now: datetime,
@@ -408,6 +457,7 @@ def render(
     else:
         form = ""
     # The verdict sets the page's accent, so the whole page leans the way the answer does.
+    share = _share(result, now)
     tone = result.verdict if result is not None else ("problem" if problem is not None else "")
     body_class = f' class="v-{_e(tone)}"' if tone else ""
     return f"""<!DOCTYPE html>
@@ -416,6 +466,7 @@ def render(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{TITLE}</title>
+{share}
 <link rel="stylesheet" href="{STYLE_HREF}">
 </head>
 <body{body_class}>
