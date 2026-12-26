@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from hashlib import sha256
 from html import escape
 from math import floor
+from pathlib import Path
 from urllib.parse import urlencode
 
 from mtd_late.londontime import london, readings
@@ -25,6 +26,9 @@ REFUNDS_URL = "https://tfl.gov.uk/how-to-pay/refunds"
 # from the public site, whichever host rendered the page.
 SITE_URL = "https://late.karshvashi.com"
 SHARE_IMAGE = "/share.png"
+SHARE_PNG = (Path(__file__).parent / "share.png").read_bytes()
+# Named by content like the style sheet, so a new picture reaches new link fetches.
+SHARE_IMAGE_HREF = f"{SHARE_IMAGE}?v={sha256(SHARE_PNG).hexdigest()[:12]}"
 SHARE_ALT = "Was my train really late? A trip checker that answers yes or no."
 DESCRIPTION = (
     "Pick two stations and the time you set off. It checks the trains TfL's own "
@@ -408,11 +412,12 @@ def _share_text(result: Answer | None, now: datetime) -> str:
 def _share(result: Answer | None, now: datetime) -> str:
     # No og:url: it would send a shared answer's preview to the front page.
     text = _e(_share_text(result, now))
-    image = f"{SITE_URL}{SHARE_IMAGE}"
+    image = f"{SITE_URL}{SHARE_IMAGE_HREF}"
     return "\n".join(
         (
             f'<meta name="description" content="{text}">',
             '<meta property="og:type" content="website">',
+            '<meta property="og:site_name" content="Was my train really late?">',
             f'<meta property="og:title" content="{TITLE}">',
             f'<meta property="og:description" content="{text}">',
             f'<meta property="og:image" content="{image}">',

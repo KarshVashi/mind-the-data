@@ -12,7 +12,6 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path as PathLib
 from typing import Annotated
 
 import psycopg
@@ -23,12 +22,9 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
 from mtd_late.lookup import Answer, Refused, Said, StationInfo, answer, line_stations, message
-from mtd_late.page import SHARE_IMAGE, STYLE, Problem, render
+from mtd_late.page import SHARE_IMAGE, SHARE_PNG, STYLE, Problem, render
 from mtd_late.store import can_do_more_than_read
 from mtd_pg.migrate import connect
-
-# The picture link previews show (page.SHARE_IMAGE); read once, at start-up.
-SHARE_PNG = (PathLib(__file__).parent / "share.png").read_bytes()
 
 log = logging.getLogger("mtd_late.web")
 
@@ -295,7 +291,7 @@ def create_app(
         request.state.verdict = result.verdict
         return JSONResponse(answer_json(result), headers=_cache_for(result))
 
-    @app.get("/", response_class=HTMLResponse)
+    @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
     def index(
         request: Request,
         line: Annotated[str | None, Query(max_length=40)] = None,
@@ -350,7 +346,8 @@ def create_app(
         )
         return HTMLResponse(html, status_code=status, headers=headers)
 
-    @app.get(SHARE_IMAGE)
+    # HEAD too: some link-preview fetchers check the picture before getting it.
+    @app.api_route(SHARE_IMAGE, methods=["GET", "HEAD"])
     def share_image() -> Response:
         return Response(
             SHARE_PNG, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"}
