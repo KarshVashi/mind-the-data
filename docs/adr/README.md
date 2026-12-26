@@ -45,4 +45,4 @@ What gets easier, what gets harder, what to revisit and when.
 | [016](016-network-wide-arrivals.md) | Collect arrivals for every station through the per-line endpoint | accepted |
 | [017](017-mart-contracts.md) | Enforced dbt contracts on the marts that publishing reads | proposed |
 | 018 to 021 | Reserved by draft pull requests that are paused | |
-| [022](022-late-trip-checker.md) | A small read-only public service to check whether a trip was late (amends PLAN section 1) | proposed |
+| [022](022-late-trip-checker.md) | A small read-only public service to check whether a trip was late (amends PLAN section 1) | accepted |

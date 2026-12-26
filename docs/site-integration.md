@@ -21,6 +21,8 @@ The rule from PLAN 8 holds throughout: the website only reads the published file
 
 **Build-time fetch from a public R2 custom domain, rebuilt weekly by the Pages deploy hook.** The site's build reads `meta/index.json` and the files it lists, validates them, and renders every page to static HTML. The weekly publish run uploads to R2 and then calls the deploy hook, which starts a fresh production build of the site.
 
+**As built (December 2026):** the site does not fetch at build time yet. It reads a snapshot committed in its own repository (`src/data/tube/snapshot/`), which its `tube-weekly-refresh` workflow (Tuesdays, 06:00 UTC) copies from `data.karshvashi.com` and proposes as a pull request. The deploy hook rebuilds whatever snapshot is on the site's `main`, so a new week appears only once that pull request is merged.
+
 ```
  Mon 06:30 London                                     Cloudflare
  publish-weekly.yml (mind-the-data)

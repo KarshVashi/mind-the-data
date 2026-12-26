@@ -1,11 +1,11 @@
 # Status
 
-Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67 to D75 and D81 are open.
+Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67, D69, D70, D74 and D75 are open.
 
 ## Where things stand
 
 - The collector has run since 2026-11-04. Since the M8 deploy it also polls `Line/{id}/Arrivals` for every line each minute.
-- Weekly publishing is live: H12 is done and `PUBLISH_ENABLED` is set. `publish-weekly` ran on schedule on 23 and 30 November and succeeded.
+- Weekly publishing is live: H12 is done and `PUBLISH_ENABLED` is set. `publish-weekly` has run every Monday through 21 December (week 51). The site still shows week 48: see Blockers.
 - `OPEN_DATA_ENABLED` is not set, so no monthly open data has gone out. The first run (November) waits on that variable.
 - `STATIONS_PUBLISH_ENABLED` is set: W48 station files were published on 2026-12-03 at 01:44 UTC (509 stations, 338 measured).
 - **The daily build is green again.** `transform-daily` failed on 30 November and 1 December on `assert_measurement_station_weekdays_have_a_schedule`; the timetable weekday carry-forward (D79, #71) fixed it, and the prod rebuild on 3 December passed with no errors. Week 48 was republished on 3 December with measured figures, station, step-free and journey files.
@@ -42,6 +42,9 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | #66 | Station, journey and step-free files behind flags |
 | #94 | Late-trip checker decision and the go/no-go count (ADR-022 and D81, merged as proposed) |
 | #95 | Late-trip checker: store, daily load, API, page and image; live at late.karshvashi.com since 25 December |
+| #96 | Late-trip checker go-live fixes: lookups in about 0.2 s, tests on Postgres 18, a notice before the first load |
+| #97 | Late-trip checker page: the answer leads with Yes or No, figures and bars, colour by verdict |
+| #98 | Late-trip checker: style sheet named by its content, TfL's status text trimmed |
 | #38, #39, #59, #65 | Dependency bumps |
 
 ## Open PRs
@@ -51,11 +54,11 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 | #53 | Draft | Collect lifts, live busyness, BikePoint and status ahead (ADR-019) |
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
-| #89 to #93 | Draft, paused | Review desk for disruption causes; paused pending ADR-022 |
-| #96 | Open | Late-trip checker go-live fixes: tests on Postgres 18, a notice before the first load |
+| #89 to #93 | Draft, paused | Review desk for disruption causes; paused by the owner |
 
 ## Blockers and pending
 
+- **Website stuck at week 48.** Publishing is fine: `data.karshvashi.com` lists week 51 as the latest. The site reads a committed snapshot that its weekly refresh updates through a pull request. Since 8 December the refresh has failed at that last step: GitHub Actions is not permitted to create pull requests in the website repository. Its branches `chore/tube-data-2026-W49` to `W51` are pushed, with the checks run. Owner: allow Actions to create pull requests there, and merge a pull request from `chore/tube-data-2026-W51`.
 - **Daily build** (above). Until it is fixed and prod is rebuilt, treat the tables built after 29 November as unverified.
 - **M8 acceptance:** the one full ISO week of network-wide data is W48 (23 to 29 November); poll completeness and latency pass (see the data-quality page). The W48 station gate result is recorded in the data-quality page (338 of 509 stations measured) and the station files are published.
 - **Industrial action seed:** `rmt-tube-2026-11-26` is recorded as `held`. The RMT suspended the 17-18 and 19-20 December and 4-5 and 6-7 January strikes (Personnel Today, 16 December); those rows are now `called_off`. The next build and publish restate week 51's strikes-excluded table with those days back in (D39); share cards already posted are not redrawn.
@@ -68,8 +71,7 @@ Updated: 2026-12-25. Every PR updates this page. Decisions waiting on the owner 
 1. Set `OPEN_DATA_ENABLED` when you want the monthly open data to go out (runbook, "Monthly open data"); the November run is waiting.
 2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
-4. Decide D81 and ADR-022, merged as proposed in #94. The go/no-go count on prod is recorded in ADR-022: go, on the Central line.
-5. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). Do the 10-trip accuracy check before telling anyone about the page.
+4. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). The first load ran the same day: 38 days, 17 November to 24 December, about 147 MB. ADR-022 and D81 were accepted on 2026-12-26. The check before launch, against TfL's own incident reports, is in [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md): every Yes came during a reported incident. The page is reachable but not announced. Before linking it: check the refund note against TfL's current Conditions of Carriage, and wait until weekend questions get answers: Saturdays from the run on 27 December (once Saturday 26 December is loaded), Sundays from the run on 28 December.
 
 ## Upcoming dated checks
 
