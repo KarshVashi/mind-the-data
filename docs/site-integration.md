@@ -98,7 +98,7 @@ Live data pages sit under `/tube/`: a short, stable URL for posts (`karshvashi.c
 | `/tube/methodology/` | `meta/methodology.json` plus prose | How the numbers are made, the weights, thresholds and open decisions. |
 | Later: `/tube/divisions/`, `/tube/season/`, `/tube/data/` | `divisions/`, `season/`, `open-data/` | M6 and M7, when those files exist. |
 
-Every week keeps its page: a new week never replaces an old one. `/tube/` always leads with the latest complete week, labelled as such. The archive is linked from the bottom of `/tube/` and the site footer, not the main navigation (owner, 2026-12-26). As of 26 December only `/tube/`, the line pages, the map, the 3D view and the methodology page are built. Past weeks can be reached only through the map's week picker.
+Every week keeps its page: a new week never replaces an old one. `/tube/` always leads with the latest complete week, labelled as such. The archive is linked from the bottom of `/tube/` and the site footer, not the main navigation (owner, 2026-12-26). When an archived week is rewritten (D39), its page shows the corrected figures with a short "Updated on {date}" note under the title, never the old and new figures side by side; share cards already posted are not redrawn (owner, 2026-12-27). As of 26 December only `/tube/`, the line pages, the map, the 3D view and the methodology page are built. Past weeks can be reached only through the map's week picker.
 
 ### Wireframes
 
