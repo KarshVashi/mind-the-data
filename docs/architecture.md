@@ -122,4 +122,4 @@ Every Athena workgroup enforces a per-query scan cap that clients cannot lift. L
 | `transform/` | dbt project: seeds, staging, intermediate, marts, tests |
 | `infra/bootstrap/` | state bucket, CI roles, permissions boundary (human-applied) |
 | `infra/envs/prod/`, `infra/modules/` | everything else, deployed by `infra.yml` |
-| `.github/workflows/` | `ci`, `infra`, `transform-daily`, `publish-weekly`, `ops-daily`, `ops-daytime`, `bootstrap-plan` |
+| `.github/workflows/` | `ci`, `infra`, `transform-daily`, `publish-weekly`, `ops-daily`, `ops-daytime`, `late-keepalive`, `bootstrap-plan` |
