@@ -1,0 +1,46 @@
+name: late-keepalive
+
+# Keeps the late-trip checker's web service awake in the hours people use it.
+# Render's free plan stops a service after 15 minutes without a request, and
+# the next visitor then waits about a minute for it to start. Asking for
+# /live every 10 minutes stops that. /live never touches the database, so the
+# Neon store still sleeps when nobody asks a question.
+#
+# Only from 05:00 to 22:59 UTC: about 560 hours a month, well inside the free
+# plan's 750. Overnight the service sleeps and the first visitor waits.
+# GitHub can start a scheduled run late; a late run only means one slow first
+# answer. GitHub also turns schedules off after 60 days without a commit, so
+# the workflow page shows it as disabled if the repository goes quiet.
+#
+# A failed request is a warning, not a failed run: a Render outage would
+# otherwise send an email every 10 minutes. The job timeout is longer than
+# curl's worst case (three 90-second attempts and two 10-second pauses) so
+# GitHub never cancels a run, which would also count as a failure.
+
+on:
+  schedule:
+    - cron: "3-59/10 5-22 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: late-keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: ask the checker's web service for /live
+        env:
+          URL: https://late.karshvashi.com/live
+        run: |
+          code=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --max-time 90 --retry 2 --retry-delay 10 "$URL") && status=0 || status=$?
+          if [ "$status" = "0" ] && [ "$code" = "200" ]; then
+            echo "late-keepalive ok"
+          else
+            echo "::warning title=late-keepalive::$URL gave HTTP $code (curl exit $status)"
+          fi
