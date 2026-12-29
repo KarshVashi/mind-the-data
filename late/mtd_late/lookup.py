@@ -14,11 +14,13 @@ from typing import Literal
 import psycopg
 from psycopg.rows import TupleRow
 
-from mtd_late.londontime import at_clock_time, clock_time, in_service, london_date
+from mtd_late.londontime import at_clock_time, clock_time, in_service, london, london_date
 
 Conn = psycopg.Connection[TupleRow]
 Verdict = Literal["late_15", "not_late_15", "no_train", "not_known"]
-Reason = Literal["not_loaded", "outside_service_hours", "collection_gap", "too_few_days"]
+Reason = Literal[
+    "not_loaded", "special_timetable", "outside_service_hours", "collection_gap", "too_few_days"
+]
 
 # A train must leave the first station within this of the time asked...
 HORIZON = timedelta(minutes=90)
@@ -28,6 +30,14 @@ WINDOW = HORIZON + RIDE_LIMIT
 ASK_BACK = timedelta(days=28)
 COMPARE_DAYS = 56
 MIN_COMPARED = 5
+# TfL runs special timetables over Christmas and New Year: Christmas Eve closes early,
+# Christmas Day has no service, Boxing Day starts late with no Night Tube after it, and
+# New Year's Eve runs all night. An ordinary day is no guide to those, so they are neither
+# answered nor compared with (D81, amended 2026-12-29). A service day runs from 05:00 to
+# 05:00, so the small hours after each of these days count with it. The dates are the
+# same every year; Easter and other bank holidays keep a Sunday service and stay out.
+SPECIAL_DAYS = frozenset({(12, 24), (12, 25), (12, 26), (12, 31), (1, 1)})
+SERVICE_DAY_STARTS = timedelta(hours=5)
 LATE_MINUTES = 15
 MINUTE = timedelta(minutes=1)
 
@@ -213,6 +223,12 @@ def check_trip(
     return stations[from_id], stations[to_id], directions
 
 
+def special_timetable(moment: datetime) -> bool:
+    """Whether the moment falls on a Christmas or New Year service day (05:00 to 05:00)."""
+    service_day = (london(moment) - SERVICE_DAY_STARTS).date()
+    return (service_day.month, service_day.day) in SPECIAL_DAYS
+
+
 def check_time(asked_at: datetime, now: datetime) -> None:
     if asked_at > now:
         raise Refused(422, "future", "That time has not come yet.")
@@ -357,6 +373,8 @@ def answer(
     # 1 to 3: whether the data can answer at all.
     if kind is None or london_date(asked_at + WINDOW) not in days:
         return replace(result, reason="not_loaded")
+    if special_timetable(asked_at):
+        return replace(result, reason="special_timetable")
     if not in_service(asked_at, service_hours(conn, line_id)):
         return replace(result, reason="outside_service_hours")
     arrived_at = earliest_arrivals(conn, line_id, directions, from_id, to_id, [asked_at])[asked_at]
@@ -383,7 +401,11 @@ def answer(
         if day == asked_day or day_kind != kind or day_strike or not first <= day < today:
             continue
         start = at_clock_time(day, clock)
-        if start is not None and london_date(start + WINDOW) in days:
+        if (
+            start is not None
+            and not special_timetable(start)
+            and london_date(start + WINDOW) in days
+        ):
             starts.append(start)
     arrivals = earliest_arrivals(conn, line_id, directions, from_id, to_id, starts)
     windows = [(s, a if (a := arrivals[s]) is not None else s + WINDOW) for s in starts]
@@ -422,6 +444,11 @@ def message(result: Answer) -> str:
         return (
             f"We have not loaded that day yet, so we cannot say. "
             f"Data runs to {result.data_to:%-d %B %Y}."
+        )
+    if result.reason == "special_timetable":
+        return (
+            "TfL runs a special timetable over Christmas and New Year, so there is no "
+            "usual time to compare with and we cannot say."
         )
     if result.reason == "outside_service_hours":
         return "The line was not scheduled to run at that time, so we cannot say."

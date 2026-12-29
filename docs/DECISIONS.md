@@ -307,6 +307,7 @@ D1, D67, D69, D70, D74 and D75 are open. D81 was settled by the owner on 2026-12
 ### D81. Was a trip late: what "took", "usual" and the verdicts mean
 
 - **Entered:** 2026-12-25. **Deadline:** 2026-12-28 12:00 UTC, as a reminder only. **Class:** `never-default` (metric semantics and publishing: it decides what a passenger is told about their own trip). **Default:** none. See ADR-022.
+- **Amended 2026-12-29 (owner):** Christmas and New Year times are neither answered nor compared with (Special timetable, below). A recheck of the answers on 2026-12-29 found that Boxing Day and the night after it were being compared with ordinary Saturdays and Sundays, so early trips read as late. Christmas Day itself has no service, so it was never answered as late.
 - **Settled 2026-12-26 (owner):** accepted as written, with the questions from review decided as recommended:
   - **Trains that turn back:** D81's rule stands (Took, step 2). In the check against TfL's incident reports, the longest delays all match reported suspensions, with no sign of a turned-back train read as one slow ride.
   - **Strike note:** shown on every day whose strike is `held`, `announced` or `outcome_unknown`, the days left out of usual. It says a strike was called, which is true whether or not it went ahead.
@@ -324,10 +325,11 @@ D1, D67, D69, D70, D74 and D75 are open. D81 was settled by the owner on 2026-12
   4. Took is the earliest arrival over all candidates, minus T. It includes the wait on the platform, because a passenger's delay does too.
 - **When the data cannot answer** (each gives `not_known`, with its reason):
   - **Not loaded:** the London dates of T and of T + 3 hours 30 minutes (90 minutes to leave, 2 hours to arrive) must both be loaded.
+  - **Special timetable** (added 2026-12-29): T falls on a Christmas or New Year service day, from 05:00 on 24 December to 05:00 on 27 December, or from 05:00 on 31 December to 05:00 on 2 January. TfL runs special timetables then: Christmas Eve closes early, Christmas Day has no service, Boxing Day starts late with no Night Tube after it, and New Year's Eve runs all night. An ordinary day is no guide to those times. A service day runs from 05:00 to 05:00, so the small hours after each of these days count with it. The check is on the time asked, or a comparison day's same clock time: a trip that starts just before a period and runs into it still counts. All of 24 December is left out, including the daytime hours when service is near normal, as the safer choice. Easter and the other bank holidays are not covered: TfL runs a Sunday service on them, which the Kinds rule already handles.
   - **Outside service hours:** T is outside the line's hours in `line_operating_hours.csv` for its London day, counting the previous day's hours past midnight, as `int_line_minute_status` reads them. The seed goes by weekday, so a bank holiday keeps its weekday's hours here.
   - **Collection gap:** two successful arrivals polls for the line more than 150 seconds apart (`collection_gap_seconds`, as the station views use it), with the time between them overlapping T to the earliest arrival, or T to T + 3 hours 30 minutes when no train arrived.
 - **Usual:** the median of took for the same pair at the same London clock time on comparison days: the other loaded days of the same kind among the 56 London days before today. At least 5 comparison days are needed, or the answer is `not_known`.
-  - A comparison day counts only when a train made the trip within the 90 minutes, no collection gap overlaps its window, it is not a strike day, and the clock time happens exactly once on it (a time in the hour skipped or repeated on a clock-change day drops that day).
+  - A comparison day counts only when a train made the trip within the 90 minutes, no collection gap overlaps its window, it is not a strike day, the time does not fall on a Christmas or New Year service day (above), and the clock time happens exactly once on it (a time in the hour skipped or repeated on a clock-change day drops that day).
   - **Kinds:** weekday (Monday to Friday), Saturday, Sunday. An England and Wales bank holiday counts as a Sunday, as TfL usually runs a Sunday service on one. The list is gov.uk's, kept with the service.
   - **Why 56 days before today:** 28 days hold only four Saturdays and four Sundays, so a weekend question could never reach 5 comparison days. Counting back from today rather than from the asked day means any day in the last 28 has 7 other days of its kind to compare with, from one 56-day store. The alternative is a floor of 3 for weekends, which makes the median much less stable.
   - **Strike days**, left out: dates of a `seed_industrial_action.csv` row for the Tube or for the line whose status is `held`, `announced` or `outcome_unknown`. That is the strikes-excluded league's rule (D60) plus `outcome_unknown`, since a comparison day is better dropped than doubtful.
@@ -337,7 +339,7 @@ D1, D67, D69, D70, D74 and D75 are open. D81 was settled by the owner on 2026-12
 
   | Order | Verdict | When | What the page says |
   | --- | --- | --- | --- |
-  | 1 to 3 | `not_known` | not loaded; outside service hours; a collection gap (above) | the reason, in plain words |
+  | 1 to 3 | `not_known` | not loaded, or a Christmas or New Year special timetable; outside service hours; a collection gap (above) | the reason, in plain words |
   | 4 | `no_train` | no candidate arrives at B | "We saw no train make this trip in the next 90 minutes" |
   | 5 | `not_known` | fewer than 5 comparison days | the reason, in plain words |
   | 6 | `late_15` | took is 15 or more whole minutes longer than usual | "Longer than usual by about N minutes", and the refund note |

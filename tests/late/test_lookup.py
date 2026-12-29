@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
-from mtd_late.lookup import Answer, Refused, answer, decide
+from mtd_late.lookup import Answer, Refused, answer, decide, message, special_timetable
 
 from .helpers import (
     BNK,
@@ -307,15 +307,77 @@ def test_weekdays_compare_with_weekdays_only(conn: Conn) -> None:
 def test_a_bank_holiday_compares_as_a_sunday(conn: Conn) -> None:
     seed_line(conn)
     sundays = [date(2026, 11, 8) + timedelta(weeks=n) for n in range(7)]  # 8 Nov to 20 Dec
-    holidays = [date(2026, 12, 25), date(2026, 12, 28)]
+    holidays = [date(2026, 12, 28)]
     weekdays = [date(2026, 12, 21), date(2026, 12, 22), date(2026, 12, 23)]
     for day in sundays + holidays + weekdays:
         regular_day(conn, day)
         mark_loaded(conn, day)
     now = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
     result = ask(conn, day=date(2026, 12, 20), now=now)
-    # Six other Sundays and both holidays; the weekdays are not compared.
-    assert result.compared_days == 8
+    # Six other Sundays and the 28 December holiday; the weekdays are not compared.
+    assert result.compared_days == 7
+
+
+# ---- Christmas and New Year ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("day", "clock", "special"),
+    [
+        (date(2026, 12, 23), "23:30", False),
+        # The small hours of the 24th belong to the 23rd's service.
+        (date(2026, 12, 24), "04:59", False),
+        (date(2026, 12, 24), "05:00", True),
+        (date(2026, 12, 25), "12:00", True),
+        (date(2026, 12, 26), "07:30", True),
+        # The night after Boxing Day, when the Night Tube would usually run, counts with it.
+        (date(2026, 12, 27), "04:59", True),
+        (date(2026, 12, 27), "05:00", False),
+        # The Boxing Day bank holiday on Monday 28th is an ordinary Sunday service.
+        (date(2026, 12, 28), "08:00", False),
+        (date(2026, 12, 30), "23:59", False),
+        (date(2026, 12, 31), "05:00", True),
+        (date(2027, 1, 1), "12:00", True),
+        (date(2027, 1, 2), "04:59", True),
+        (date(2027, 1, 2), "05:00", False),
+    ],
+)
+def test_christmas_and_new_year_service_days(day: date, clock: str, special: bool) -> None:
+    assert special_timetable(at(day, clock)) is special
+
+
+def test_a_question_on_boxing_day_cannot_be_judged(conn: Conn) -> None:
+    december(conn)
+    for day in (date(2026, 12, 26), date(2026, 12, 27)):
+        regular_day(conn, day, run=lambda _: 60 * MINUTES)
+        mark_loaded(conn, day)
+    now = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+    result = ask(conn, clock="07:30", day=date(2026, 12, 26), now=now)
+    assert (result.verdict, result.reason) == ("not_known", "special_timetable")
+    assert result.took is None
+    assert "special timetable over Christmas and New Year" in message(result)
+
+
+def test_the_night_after_boxing_day_is_left_out_of_usual(conn: Conn) -> None:
+    seed_line(conn)
+    sundays = [date(2026, 11, 8) + timedelta(weeks=n) for n in range(7)]  # 8 Nov to 20 Dec
+    for day in [*sundays, date(2026, 12, 27)]:
+        regular_day(conn, day, first="04:00")
+        mark_loaded(conn, day)
+    now = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+    early = ask(conn, clock="04:25", day=date(2026, 12, 20), now=now)
+    later = ask(conn, clock="10:25", day=date(2026, 12, 20), now=now)
+    # Six other Sundays either way; Sunday 27 December joins them only from 05:00.
+    assert (early.compared_days, later.compared_days) == (6, 7)
+
+
+def test_christmas_days_are_left_out_of_usual(conn: Conn) -> None:
+    december(conn)
+    # Christmas Eve is a weekday, with every train taking an hour.
+    regular_day(conn, date(2026, 12, 24), run=lambda _: 60 * MINUTES)
+    mark_loaded(conn, date(2026, 12, 24))
+    result = ask(conn)
+    assert (result.compared_days, result.usual) == (13, 25 * MINUTES)
 
 
 # ---- clock changes ----------------------------------------------------------------
