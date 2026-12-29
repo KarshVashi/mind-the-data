@@ -12,6 +12,8 @@ from collections.abc import Callable, Sequence
 from datetime import date, timedelta
 
 from mtd_late import seeds, store
+from mtd_late.causes import compile_patterns
+from mtd_late.lines import REFUND_MINUTES
 from mtd_late.londontime import bank_holidays, day_kind, holidays_listed_through
 from mtd_late.source import Query, check_line_id, read_day, read_reference
 
@@ -73,8 +75,17 @@ def load_line(
     check_line_id(line_id)
     holidays = bank_holidays()
     strikes = seeds.strike_days(line_id)
+    row = seeds.line_row(line_id)
+    line = store.LineInfo(
+        line_name=row["line_name"],
+        mode_name=row["mode_name"],
+        refund_minutes=REFUND_MINUTES.get(row["mode_name"]),
+    )
+    patterns = compile_patterns(seeds.cause_patterns())
     stations, stops = read_reference(query, line_id)
-    kept = store.replace_reference(conn, line_id, stations, stops, seeds.service_hours(line_id))
+    kept = store.replace_reference(
+        conn, line_id, stations, stops, seeds.service_hours(line_id), line
+    )
     _emit("late_reference", line=line_id, stations=kept, route_stops=len(stops))
 
     failures = 0
@@ -88,6 +99,7 @@ def load_line(
                 day_kind=day_kind(day, holidays),
                 is_strike=day in strikes,
                 source_commit=source_commit,
+                patterns=patterns,
             )
         except Exception as exc:  # noqa: BLE001 - one bad day must not stop the others
             failures += 1

@@ -28,6 +28,7 @@ from .helpers import (
     OXC,
     STD,
     Conn,
+    at,
     mark_days,
     regular_day,
     seed_line,
@@ -146,7 +147,7 @@ def test_a_trip_that_was_not_late(app: FastAPI) -> None:
 
 
 def test_no_train(conn: Conn, app: FastAPI) -> None:
-    conn.execute("delete from pass where london_date = %s", (date(2026, 12, 10),))
+    conn.execute("delete from station_day where london_date = %s", (date(2026, 12, 10),))
     body = get(app, "/trips", trip()).json()
     assert body["verdict"] == "no_train"
     assert body["took_minutes"] is None
@@ -238,7 +239,10 @@ def test_a_late_answer_on_the_page_points_to_tfl(app: FastAPI) -> None:
     html = response.text
     assert "Longer than usual by 15 minutes or more" in html
     assert "about 20 minutes longer than usual" in html
-    assert page.REFUND_NOTE in html
+    assert "Refund from TfL?" in html
+    # No status recorded in this store, so there is no reason to read.
+    assert "Hard to say" in html
+    assert page.REFUND_HOW in html
     assert f'href="{page.REFUNDS_URL}"' in html
     assert response.headers["cache-control"] == SETTLED["Cache-Control"]
 
@@ -246,7 +250,7 @@ def test_a_late_answer_on_the_page_points_to_tfl(app: FastAPI) -> None:
 def test_only_a_late_answer_mentions_refunds(conn: Conn, app: FastAPI) -> None:
     assert "refund" not in get(app, "/", trip(at="2026-12-10T07:25")).text.lower()
     assert "refund" not in get(app, "/", trip(at="2026-12-21T08:25")).text.lower()
-    conn.execute("delete from pass where london_date = %s", (date(2026, 12, 10),))
+    conn.execute("delete from station_day where london_date = %s", (date(2026, 12, 10),))
     assert "refund" not in get(app, "/", trip()).text.lower()
 
 
@@ -605,3 +609,75 @@ def test_a_repeated_hour_reading_names_its_zone(conn: Conn, app: FastAPI) -> Non
     assert "at 01:30 British Summer Time on Sunday 25 October" in page.render(
         now=NOW, result=result
     )
+
+
+# ---- every line ------------------------------------------------------------------
+
+
+def add_second_line(conn: Conn) -> None:
+    conn.execute(
+        "insert into line (line_id, line_name, mode_name, refund_minutes)"
+        " values ('hammersmith-city', 'Hammersmith & City', 'tube', 15)"
+    )
+    conn.execute(
+        "insert into station (line_id, station_id, station_name, is_terminus, line_order)"
+        " values ('hammersmith-city', 'HSC1', 'Aldgate East', false, 1),"
+        " ('hammersmith-city', 'HSC2', 'Whitechapel', false, 2)"
+    )
+
+
+def test_lines_are_listed_by_name(conn: Conn, app: FastAPI) -> None:
+    add_second_line(conn)
+    response = get(app, "/lines")
+    assert response.status_code == 200
+    assert response.json() == {
+        "lines": [
+            {"id": "central", "name": "Central", "refund_minutes": 15},
+            {"id": "hammersmith-city", "name": "Hammersmith & City", "refund_minutes": 15},
+        ]
+    }
+
+
+def test_with_one_line_the_form_has_no_line_picker(app: FastAPI) -> None:
+    html = get(app, "/").text
+    assert "Show stations" not in html
+    assert '<option value="central" selected>Central</option>' in html
+
+
+def test_with_two_lines_the_line_is_picked_first(conn: Conn, app: FastAPI) -> None:
+    add_second_line(conn)
+    html = get(app, "/", {"line": "hammersmith-city"}).text
+    assert "Show stations" in html
+    assert '<option value="hammersmith-city" selected>Hammersmith &amp; City</option>' in html
+    # The trip form carries the line its stations were drawn for.
+    assert '<input type="hidden" name="line" value="hammersmith-city">' in html
+    assert "Stations on the Hammersmith &amp; City line." in html
+    assert "Aldgate East" in html and "Oxford Circus" not in html
+
+
+def test_an_unknown_line_on_the_page_falls_back_to_the_first(conn: Conn, app: FastAPI) -> None:
+    add_second_line(conn)
+    html = get(app, "/", {"line": "nowhere"}).text
+    assert '<input type="hidden" name="line" value="central">' in html
+
+
+def test_the_api_gives_the_cause_and_the_refund_outlook(conn: Conn, app: FastAPI) -> None:
+    conn.execute(
+        "insert into status (line_id, starts_at, ends_at, is_missing, severity_description,"
+        " reason, is_planned, cause) values (%s, %s, %s, false, 'Severe Delays',"
+        " 'Severe delays while we fix a signal failure.', false, 'Signal failures')",
+        (LINE, at(date(2026, 12, 10), "08:00"), at(date(2026, 12, 10), "10:00")),
+    )
+    body = get(app, "/trips", trip()).json()
+    assert body["verdict"] == "late_15"
+    assert body["line_name"] == "Central line"
+    assert body["tfl_said"][0]["cause"] == "Signal failures"
+    assert body["refund"]["outlook"] == "likely"
+    assert body["refund"]["refund_minutes"] == 15
+    html = get(app, "/", trip()).text
+    assert '<div class="refund likely">' in html
+    assert '<p class="outlook">Likely</p>' in html
+
+
+def test_a_trip_within_fifteen_minutes_has_no_refund_in_the_api(app: FastAPI) -> None:
+    assert get(app, "/trips", trip(at="2026-12-10T07:25")).json()["refund"] is None

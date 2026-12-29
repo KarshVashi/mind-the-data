@@ -1,4 +1,4 @@
-"""The read-only web service: /live, /health, /lines/{line}/stations, /trips and the page.
+"""The read-only web service: /live, /health, /lines, /lines/{line}/stations, /trips and the page.
 
 It reads one small database through a read-only user, in read-only
 transactions with a 2-second statement limit, and has no AWS access at all
@@ -21,7 +21,17 @@ from psycopg.rows import TupleRow
 from starlette.middleware.base import RequestResponseEndpoint
 
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
-from mtd_late.lookup import Answer, Refused, Said, StationInfo, answer, line_stations, message
+from mtd_late.lookup import (
+    Answer,
+    LineInfo,
+    Refused,
+    Said,
+    StationInfo,
+    answer,
+    line_stations,
+    lines,
+    message,
+)
 from mtd_late.page import SHARE_IMAGE, SHARE_PNG, STYLE, Problem, render
 from mtd_late.store import can_do_more_than_read
 from mtd_pg.migrate import connect
@@ -127,13 +137,16 @@ def _said(said: Said) -> dict[str, object]:
         "to": _iso(said.ends_at),
         "status": said.status,
         "reason": said.reason,
+        "cause": said.cause,
         "planned": said.is_planned,
     }
 
 
 def answer_json(result: Answer) -> dict[str, object]:
+    refund = result.refund
     return {
         "line": result.line_id,
+        "line_name": result.line_name,
         "from": {"id": result.from_station.station_id, "name": result.from_station.name},
         "to": {"id": result.to_station.station_id, "name": result.to_station.name},
         "asked_at": _iso(result.asked_at),
@@ -150,6 +163,14 @@ def answer_json(result: Answer) -> dict[str, object]:
         "status_not_recorded": result.status_not_recorded,
         "strike_day": result.strike_day,
         "data_to": _day(result.data_to),
+        # Only for a trip 15 minutes or more longer than usual; never a decision.
+        "refund": None
+        if refund is None
+        else {
+            "outlook": refund.outlook,
+            "because": refund.because,
+            "refund_minutes": refund.refund_minutes,
+        },
     }
 
 
@@ -170,11 +191,6 @@ def _bad_time(exc: AskedTimeError) -> JSONResponse:
     if exc.readings:
         detail["readings"] = [london(r).isoformat(timespec="minutes") for r in exc.readings]
     return JSONResponse({"detail": detail}, status_code=422, headers=BRIEF)
-
-
-def _lines(conn: Conn) -> list[str]:
-    rows = conn.execute("select distinct line_id from station order by line_id").fetchall()
-    return [str(r[0]) for r in rows]
 
 
 def create_app(
@@ -252,6 +268,25 @@ def create_app(
             headers=NO_STORE,
         )
 
+    @app.get("/lines")
+    def line_list() -> JSONResponse:
+        try:
+            with db.reading() as conn:
+                found = lines(conn)
+        except Unavailable:
+            return JSONResponse(
+                {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
+            )
+        return JSONResponse(
+            {
+                "lines": [
+                    {"id": f.line_id, "name": f.name, "refund_minutes": f.refund_minutes}
+                    for f in found
+                ]
+            },
+            headers=BRIEF,
+        )
+
     @app.get("/lines/{line_id}/stations")
     def stations(line_id: Annotated[str, Path(max_length=40)]) -> JSONResponse:
         try:
@@ -301,7 +336,7 @@ def create_app(
     ) -> HTMLResponse:
         moment = now()
         from_id, to, at = from_id or None, to or None, at or None
-        lines: list[str] = []
+        loaded: list[LineInfo] = []
         line_id: str | None = None
         found: Sequence[StationInfo] = ()
         result: Answer | None = None
@@ -309,8 +344,9 @@ def create_app(
         status, headers = 200, BRIEF
         try:
             with db.reading() as conn:
-                lines = _lines(conn)
-                line_id = line if line in lines else (lines[0] if lines else None)
+                loaded = lines(conn)
+                ids = [found_line.line_id for found_line in loaded]
+                line_id = line if line in ids else (ids[0] if ids else None)
                 if line_id is not None:
                     found = line_stations(conn, line_id)
                 if from_id and to and at:
@@ -330,12 +366,12 @@ def create_app(
                     problem = Problem("Pick both stations and a time.")
         except Unavailable:
             status, headers, result, problem = 503, NO_STORE, None, Problem(UNAVAILABLE)
-        if not lines and problem is None:
+        if not loaded and problem is None:
             # The first load changes this page, so a cached copy would hide it.
             headers = NO_STORE
         html = render(
             now=moment,
-            lines=lines,
+            lines=loaded,
             line_id=line_id,
             stations=found,
             from_id=from_id,

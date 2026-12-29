@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import psycopg
 from psycopg.rows import TupleRow
 
-from mtd_late.londontime import LONDON, bank_holidays, day_kind
+from mtd_late.londontime import LONDON, bank_holidays, day_bounds, day_kind
 
 Conn = psycopg.Connection[TupleRow]
 LINE = "central"
@@ -52,7 +52,12 @@ def at(day: date, clock: str) -> datetime:
     return moment
 
 
-def seed_line(conn: Conn) -> None:
+def seed_line(conn: Conn, *, name: str = "Central", refund_minutes: int | None = 15) -> None:
+    conn.execute(
+        "insert into line (line_id, line_name, mode_name, refund_minutes)"
+        " values (%s, %s, 'tube', %s)",
+        (LINE, name, refund_minutes),
+    )
     order: dict[str, int] = {}
     for (_, _), stops in sorted(ROUTES.items()):
         for station in stops:
@@ -82,15 +87,20 @@ def seed_line(conn: Conn) -> None:
 def add_passes(
     conn: Conn, vehicle: str, direction: str, stops: Sequence[tuple[str, datetime]]
 ) -> None:
+    """Append each pass to its station's London day row, as the load would have written it."""
     with conn.cursor() as cur:
-        cur.executemany(
-            "insert into pass (line_id, direction, station_id, pass_time, vehicle_id, london_date)"
-            " values (%s, %s, %s, %s, %s, %s)",
-            [
-                (LINE, direction, station, moment, vehicle, moment.astimezone(LONDON).date())
-                for station, moment in stops
-            ],
-        )
+        for station, moment in stops:
+            day = moment.astimezone(LONDON).date()
+            start, _ = day_bounds(day)
+            seconds = int((moment - start).total_seconds())
+            cur.execute(
+                "insert into station_day (line_id, direction, station_id, london_date, day_start,"
+                " seconds, vehicles) values (%s, %s, %s, %s, %s, array[%s], array[%s])"
+                " on conflict (line_id, station_id, direction, london_date) do update set"
+                " seconds = station_day.seconds || excluded.seconds,"
+                " vehicles = station_day.vehicles || excluded.vehicles",
+                (LINE, direction, station, day, start, seconds, vehicle),
+            )
 
 
 def add_train(conn: Conn, vehicle: str, leaves: datetime, run: timedelta) -> None:
@@ -165,18 +175,36 @@ def add_status(
     *,
     missing: bool = False,
     planned: bool = False,
+    cause: str | None = None,
 ) -> None:
     conn.execute(
         "insert into status (line_id, starts_at, ends_at, is_missing, severity_description,"
-        " reason, is_planned) values (%s, %s, %s, %s, %s, %s, %s)",
-        (LINE, starts_at, ends_at, missing, None if missing else description, reason, planned),
+        " reason, is_planned, cause) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            LINE,
+            starts_at,
+            ends_at,
+            missing,
+            None if missing else description,
+            reason,
+            planned,
+            cause,
+        ),
     )
 
 
 def table_rows(conn: Conn) -> dict[str, list[tuple[object, ...]]]:
     """Every row of the store's data tables, sorted, to compare before and after."""
     snapshot: dict[str, list[tuple[object, ...]]] = {}
-    for table in ("station", "route_stop", "service_hours", "pass", "status", "poll_gap"):
+    for table in (
+        "line",
+        "station",
+        "route_stop",
+        "service_hours",
+        "station_day",
+        "status",
+        "poll_gap",
+    ):
         snapshot[table] = sorted(conn.execute(f"select * from {table}").fetchall(), key=repr)
     snapshot["load_run"] = sorted(
         conn.execute(

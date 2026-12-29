@@ -2,7 +2,7 @@
 
     python -m mtd_late migrate
     python -m mtd_late grant-reader --role late_reader
-    python -m mtd_late load [--line central] [--days 56] [--reload]
+    python -m mtd_late load [--line central ...] [--days 56] [--reload]
     python -m mtd_late serve
 
 The database address comes from LATE_DATABASE_URL, never from an argument,
@@ -19,11 +19,12 @@ from datetime import UTC, datetime
 import psycopg
 
 from mtd_late import store
+from mtd_late.lines import CHECKER_LINES
 from mtd_late.londontime import london_date
 from mtd_pg.migrate import connect
 
-DEFAULT_LINES = ("central",)
-# Far above a day of one line (about 23,000 passes); reaching it means the
+DEFAULT_LINES = CHECKER_LINES
+# Far above a day of one line (about 23,000 passes on the Central); reaching it means the
 # result was cut short, so the day is refused rather than loaded in part.
 ROW_LIMIT = 2_000_000
 
@@ -124,7 +125,11 @@ def main(argv: list[str] | None = None) -> int:
     grant = commands.add_parser("grant-reader", help="let the web service's user read the store")
     grant.add_argument("--role", required=True)
     load = commands.add_parser("load", help="load recent London days from Athena")
-    load.add_argument("--line", action="append", help="line id; repeat for more (default central)")
+    load.add_argument(
+        "--line",
+        action="append",
+        help="line id; repeat for more (default: every line in lines.CHECKER_LINES)",
+    )
     load.add_argument(
         "--days",
         type=_days,

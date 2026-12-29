@@ -1,9 +1,11 @@
 """Answer one question from the store: how long the trip took and how long it usually takes.
 
-D81 defines every rule here. The service never infers a pass: it joins the
-passes dbt produced and takes a median.
+D81 defines every rule here. The service never infers a pass: it follows the
+trains dbt saw at each station and takes a median.
 """
 
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -14,6 +16,7 @@ from typing import Literal
 import psycopg
 from psycopg.rows import TupleRow
 
+from mtd_late.causes import Disruption, RefundOutlook, refund_outlook
 from mtd_late.londontime import at_clock_time, clock_time, in_service, london, london_date
 
 Conn = psycopg.Connection[TupleRow]
@@ -61,12 +64,27 @@ class StationInfo:
 
 
 @dataclass(frozen=True)
+class LineInfo:
+    line_id: str
+    name: str
+    refund_minutes: int | None
+
+    @property
+    def label(self) -> str:
+        """The name for a sentence: "the Central line", "the Elizabeth line", "the DLR"."""
+        if self.name.lower().endswith(" line") or self.name in ("DLR", "Tram"):
+            return self.name
+        return f"{self.name} line"
+
+
+@dataclass(frozen=True)
 class Said:
     starts_at: datetime
     ends_at: datetime
     status: str | None
     reason: str | None
     is_planned: bool | None
+    cause: str | None = None
 
 
 @dataclass(frozen=True)
@@ -87,75 +105,9 @@ class Answer:
     strike_day: bool = False
     day_kind: str | None = None
     data_to: date | None = None
+    line_name: str = ""
+    refund: RefundOutlook | None = None
 
-
-ARRIVALS_SQL = """
-with asked as (
-    select distinct asked_at from unnest(%(asked)s::timestamptz []) as asked (asked_at)
-),
-
--- Both steps are materialized: inlined, the planner scanned every pass at the
--- first station and rechecked each arrival 2.3 million times (14 s on 38 days of
--- the Central line, against a 2 s statement limit). Kept apart, it is 0.2 s.
-candidates as materialized (
-    select
-        asked.asked_at,
-        a.direction,
-        a.vehicle_id,
-        a.pass_time as left_at
-    from asked
-    inner join pass as a
-        on
-            a.line_id = %(line_id)s
-            and a.direction = any(%(directions)s::text [])
-            and a.station_id = %(from_id)s
-            and a.pass_time >= asked.asked_at
-            and a.pass_time < asked.asked_at + %(horizon)s::interval
-),
-
-arrivals as materialized (
-    select
-        candidates.asked_at,
-        candidates.direction,
-        candidates.vehicle_id,
-        candidates.left_at,
-        (
-            select min(b.pass_time)
-            from pass as b
-            where
-                b.line_id = %(line_id)s
-                and b.direction = candidates.direction
-                and b.station_id = %(to_id)s
-                and b.vehicle_id = candidates.vehicle_id
-                and b.pass_time > candidates.left_at
-                and b.pass_time < candidates.left_at + %(ride_limit)s::interval
-        ) as arrived_at
-    from candidates
-)
-
-select
-    asked.asked_at,
-    min(arrivals.arrived_at) as arrived_at
-from asked
-left join arrivals
-    on
-        asked.asked_at = arrivals.asked_at
-        and arrivals.arrived_at is not null
-        -- The same vehicle back at the first station before it arrived means
-        -- this pass began an earlier lap; the later pass is the candidate.
-        and not exists (
-            select 1
-            from pass as again
-            where
-                again.line_id = %(line_id)s
-                and again.direction = arrivals.direction
-                and again.station_id = %(from_id)s
-                and again.vehicle_id = arrivals.vehicle_id
-                and again.pass_time > arrivals.left_at
-                and again.pass_time < arrivals.arrived_at
-        )
-group by asked.asked_at
-"""
 
 GAPS_SQL = """
 select
@@ -172,6 +124,25 @@ from unnest(%(starts)s::timestamptz [], %(ends)s::timestamptz [])
     with ordinality as windows (starts_at, ends_at, ordinal)
 order by windows.ordinal
 """
+
+
+def lines(conn: Conn) -> list[LineInfo]:
+    """The lines loaded, by name."""
+    rows = conn.execute(
+        "select line.line_id, line.line_name, line.refund_minutes from line"
+        " where exists (select 1 from station where station.line_id = line.line_id)"
+        " order by line.line_name"
+    ).fetchall()
+    return [LineInfo(str(r[0]), str(r[1]), None if r[2] is None else int(r[2])) for r in rows]
+
+
+def line_info(conn: Conn, line_id: str) -> LineInfo:
+    row = conn.execute(
+        "select line_name, refund_minutes from line where line_id = %s", (line_id,)
+    ).fetchone()
+    if row is None:
+        raise Refused(404, "unknown_line", "The checker does not cover that line.")
+    return LineInfo(line_id, str(row[0]), None if row[1] is None else int(row[1]))
 
 
 def line_stations(conn: Conn, line_id: str) -> list[StationInfo]:
@@ -251,6 +222,77 @@ def service_hours(conn: Conn, line_id: str) -> dict[str, tuple[int, int]]:
     return {str(r[0]): (int(r[1]), int(r[2])) for r in rows}
 
 
+Sightings = dict[tuple[str, str], list[tuple[datetime, str]]]
+
+
+def sightings(
+    conn: Conn,
+    line_id: str,
+    directions: Sequence[str],
+    stations: Sequence[str],
+    days: Sequence[date],
+) -> Sightings:
+    """The trains seen at each (direction, station) on those London days, in time order."""
+    rows = conn.execute(
+        "select direction, station_id, day_start, seconds, vehicles from station_day"
+        " where line_id = %s and station_id = any(%s) and direction = any(%s)"
+        " and london_date = any(%s)",
+        (line_id, list(stations), list(directions), list(days)),
+    ).fetchall()
+    seen: Sightings = defaultdict(list)
+    for direction, station_id, day_start, seconds, vehicles in rows:
+        seen[(str(direction), str(station_id))].extend(
+            (day_start + timedelta(seconds=s), str(v))
+            for s, v in zip(seconds, vehicles, strict=True)
+        )
+    for passes in seen.values():
+        passes.sort()
+    return seen
+
+
+def _by_vehicle(passes: Sequence[tuple[datetime, str]]) -> dict[str, list[datetime]]:
+    times: dict[str, list[datetime]] = defaultdict(list)
+    for moment, vehicle in passes:
+        times[vehicle].append(moment)
+    return times
+
+
+def first_arrival(
+    asked_at: datetime,
+    directions: Sequence[str],
+    from_id: str,
+    to_id: str,
+    seen: Sightings,
+) -> datetime | None:
+    """The earliest arrival at to_id of a train that leaves from_id within HORIZON of asked_at.
+
+    A train counts if it reaches to_id within RIDE_LIMIT of leaving. If the same
+    vehicle is back at from_id before it arrives, that pass began an earlier lap,
+    and its later pass is the candidate.
+    """
+    best: datetime | None = None
+    for direction in directions:
+        leaving = seen.get((direction, from_id), [])
+        again = _by_vehicle(leaving)
+        arriving = _by_vehicle(seen.get((direction, to_id), []))
+        first = bisect_left(leaving, (asked_at, ""))
+        for left_at, vehicle in leaving[first:]:
+            if left_at >= asked_at + HORIZON:
+                break
+            there = arriving.get(vehicle, [])
+            index = bisect_right(there, left_at)
+            if index == len(there) or there[index] >= left_at + RIDE_LIMIT:
+                continue
+            arrived_at = there[index]
+            back = again[vehicle]
+            later = bisect_right(back, left_at)
+            if later < len(back) and back[later] < arrived_at:
+                continue
+            if best is None or arrived_at < best:
+                best = arrived_at
+    return best
+
+
 def earliest_arrivals(
     conn: Conn,
     line_id: str,
@@ -262,20 +304,12 @@ def earliest_arrivals(
     """For each asked moment, the earliest arrival at to_id of a train leaving from_id in time."""
     if not asked:
         return {}
-    rows = conn.execute(
-        ARRIVALS_SQL,
-        {
-            "asked": list(asked),
-            "line_id": line_id,
-            "directions": list(directions),
-            "from_id": from_id,
-            "to_id": to_id,
-            "horizon": HORIZON,
-            "ride_limit": RIDE_LIMIT,
-        },
-    ).fetchall()
-    found: dict[datetime, datetime | None] = {r[0]: r[1] for r in rows}
-    return {moment: found.get(moment) for moment in asked}
+    days = sorted(
+        {london_date(moment) for moment in asked}
+        | {london_date(moment + WINDOW) for moment in asked}
+    )
+    seen = sightings(conn, line_id, directions, (from_id, to_id), days)
+    return {moment: first_arrival(moment, directions, from_id, to_id, seen) for moment in asked}
 
 
 def gap_overlaps(
@@ -307,7 +341,7 @@ def tfl_said(
 ) -> tuple[tuple[Said, ...], bool]:
     """TfL's status over [start, end) in time order, and whether part of it was not recorded."""
     rows = conn.execute(
-        "select starts_at, ends_at, is_missing, severity_description, reason, is_planned"
+        "select starts_at, ends_at, is_missing, severity_description, reason, is_planned, cause"
         " from status where line_id = %s and starts_at < %s and ends_at > %s"
         " order by starts_at",
         (line_id, end, start),
@@ -315,7 +349,7 @@ def tfl_said(
     said: list[Said] = []
     not_recorded = False
     covered_to = start
-    for starts_at, ends_at, is_missing, description, reason, is_planned in rows:
+    for starts_at, ends_at, is_missing, description, reason, is_planned, cause in rows:
         if starts_at > covered_to:
             not_recorded = True
         covered_to = max(covered_to, ends_at)
@@ -333,7 +367,7 @@ def tfl_said(
         ):
             said[-1] = replace(said[-1], ends_at=ends_at)
         else:
-            said.append(Said(starts_at, ends_at, description, reason, is_planned))
+            said.append(Said(starts_at, ends_at, description, reason, is_planned, cause))
     if covered_to < end:
         not_recorded = True
     return tuple(said), not_recorded
@@ -354,6 +388,7 @@ def decide(
 def answer(
     conn: Conn, line_id: str, from_id: str, to_id: str, asked_at: datetime, *, now: datetime
 ) -> Answer:
+    line = line_info(conn, line_id)
     from_station, to_station, directions = check_trip(conn, line_id, from_id, to_id)
     check_time(asked_at, now)
     days = loaded_days(conn, line_id)
@@ -368,6 +403,7 @@ def answer(
         strike_day=strike,
         day_kind=kind,
         data_to=max(days) if days else None,
+        line_name=line.label,
     )
 
     # 1 to 3: whether the data can answer at all.
@@ -416,6 +452,16 @@ def answer(
         if not is_gapped and (arrival := arrivals[start]) is not None
     ]
     verdict, reason, usual, late = decide(took, compared)
+    refund = None
+    if verdict == "late_15" and late is not None:
+        refund = refund_outlook(
+            late_minutes=late,
+            refund_minutes=line.refund_minutes,
+            line_name=line.label,
+            strike_day=strike,
+            said=[Disruption(s.status, s.reason, s.cause, s.is_planned) for s in said],
+            status_not_recorded=not_recorded,
+        )
     return replace(
         result,
         verdict=verdict,
@@ -424,6 +470,7 @@ def answer(
         usual=usual,
         compared_days=len(compared),
         late_minutes=late,
+        refund=refund,
     )
 
 

@@ -4,15 +4,17 @@ Every write is one transaction, so a load that fails half way changes
 nothing, and loading a day twice gives the same rows.
 """
 
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import psycopg
 from psycopg import sql
 from psycopg.rows import TupleRow
 
+from mtd_late.causes import Pattern, cause_of
 from mtd_late.gaps import collection_gaps
 from mtd_late.londontime import day_bounds
 from mtd_late.lookup import COMPARE_DAYS
@@ -30,7 +32,7 @@ KEEP_DAYS = COMPARE_DAYS
 MORE_THAN_READ_SQL = """
 select
     has_table_privilege(roles.rolname, 'load_run', 'insert')
-    or has_table_privilege(roles.rolname, 'pass', 'delete')
+    or has_table_privilege(roles.rolname, 'station_day', 'delete')
     or roles.rolsuper
     or roles.rolcreaterole
     or roles.rolcreatedb
@@ -38,6 +40,15 @@ select
 from pg_roles as roles
 where roles.rolname = coalesce(%s::name, current_user)
 """
+
+
+@dataclass(frozen=True)
+class LineInfo:
+    """The line's row: its name and mode from lines.csv, and TfL's refund threshold."""
+
+    line_name: str
+    mode_name: str
+    refund_minutes: int | None
 
 
 @dataclass(frozen=True)
@@ -110,8 +121,9 @@ def replace_reference(
     stations: Sequence[Station],
     stops: Sequence[RouteStop],
     hours: Mapping[str, tuple[int, int]],
+    line: LineInfo,
 ) -> int:
-    """Replace a line's stations, routes and service hours. Returns the stations kept.
+    """Replace a line's row, stations, routes and service hours. Returns the stations kept.
 
     Only stations on the latest routes are kept: one off them has no
     direction to travel in.
@@ -119,6 +131,13 @@ def replace_reference(
     order = line_order(stops)
     kept = [s for s in stations if s.station_id in order]
     with conn.transaction():
+        conn.execute(
+            "insert into line (line_id, line_name, mode_name, refund_minutes)"
+            " values (%s, %s, %s, %s) on conflict (line_id) do update set"
+            " line_name = excluded.line_name, mode_name = excluded.mode_name,"
+            " refund_minutes = excluded.refund_minutes",
+            (line_id, line.line_name, line.mode_name, line.refund_minutes),
+        )
         for table in ("station", "route_stop", "service_hours"):
             conn.execute(
                 sql.SQL("delete from {} where line_id = %s").format(sql.Identifier(table)),
@@ -150,42 +169,67 @@ def replace_reference(
     return len(kept)
 
 
+def station_days(
+    passes: Iterable[tuple[str, str, datetime, str]], day_start: datetime
+) -> list[tuple[str, str, list[int], list[str]]]:
+    """Passes (direction, station, time, vehicle) as one row per station and direction.
+
+    The seconds after day_start and the vehicles are in step, ordered by time
+    and then vehicle. Times keep whole seconds, as the boards give them.
+    """
+    grouped: dict[tuple[str, str], list[tuple[int, str]]] = defaultdict(list)
+    for direction, station_id, pass_time, vehicle_id in passes:
+        seconds = int((pass_time - day_start).total_seconds())
+        grouped[(direction, station_id)].append((seconds, vehicle_id))
+    return [
+        (direction, station_id, [s for s, _ in rows], [v for _, v in rows])
+        for (direction, station_id), rows in sorted(grouped.items())
+        for rows in [sorted(rows)]
+    ]
+
+
 def load_day(
-    conn: Conn, data: DayData, *, day_kind: str, is_strike: bool, source_commit: str
+    conn: Conn,
+    data: DayData,
+    *,
+    day_kind: str,
+    is_strike: bool,
+    source_commit: str,
+    patterns: Sequence[Pattern],
 ) -> DayCounts:
-    """Replace one line's London day: passes, collection gaps, status and its load_run row."""
+    """Replace one line's London day: trains at stations, collection gaps, status and its
+    load_run row."""
     start, end = day_bounds(data.london_date)
     gaps = collection_gaps(data.polled_at, start, end)
     # The same train at the same station and moment can come from two visits
-    # of the inference; one row is enough for the lookup.
-    passes = sorted(
-        {(p.direction, p.station_id, p.pass_time, p.vehicle_id) for p in data.passes},
-        key=lambda p: (p[0], p[1], p[2], p[3]),
-    )
+    # of the inference; one is enough for the lookup.
+    passes = {(p.direction, p.station_id, p.pass_time, p.vehicle_id) for p in data.passes}
+    rows = station_days(passes, start)
     key = (data.line_id, data.london_date)
     with conn.transaction():
-        conn.execute("delete from pass where line_id = %s and london_date = %s", key)
+        conn.execute("delete from station_day where line_id = %s and london_date = %s", key)
         conn.execute("delete from poll_gap where line_id = %s and london_date = %s", key)
         conn.execute(
             "delete from status where line_id = %s and starts_at >= %s and starts_at < %s",
             (data.line_id, start, end),
         )
         with conn.cursor() as cur:
-            with cur.copy(
-                "copy pass (line_id, direction, station_id, pass_time, vehicle_id, london_date)"
-                " from stdin"
-            ) as copy:
-                for direction, station_id, pass_time, vehicle_id in passes:
-                    copy.write_row(
-                        (
-                            data.line_id,
-                            direction,
-                            station_id,
-                            pass_time,
-                            vehicle_id,
-                            data.london_date,
-                        )
+            cur.executemany(
+                "insert into station_day (line_id, direction, station_id, london_date,"
+                " day_start, seconds, vehicles) values (%s, %s, %s, %s, %s, %s, %s)",
+                [
+                    (
+                        data.line_id,
+                        direction,
+                        station_id,
+                        data.london_date,
+                        start,
+                        seconds,
+                        vehicles,
                     )
+                    for direction, station_id, seconds, vehicles in rows
+                ],
+            )
             cur.executemany(
                 "insert into poll_gap (line_id, starts_at, ends_at, london_date)"
                 " values (%s, %s, %s, %s)",
@@ -195,12 +239,13 @@ def load_day(
             # but its end may have moved since, so it is updated here too.
             cur.executemany(
                 "insert into status (line_id, starts_at, ends_at, is_missing,"
-                " severity_description, reason, is_planned)"
-                " values (%s, %s, %s, %s, %s, %s, %s)"
+                " severity_description, reason, is_planned, cause)"
+                " values (%s, %s, %s, %s, %s, %s, %s, %s)"
                 " on conflict (line_id, starts_at) do update set"
                 " ends_at = excluded.ends_at, is_missing = excluded.is_missing,"
                 " severity_description = excluded.severity_description,"
-                " reason = excluded.reason, is_planned = excluded.is_planned",
+                " reason = excluded.reason, is_planned = excluded.is_planned,"
+                " cause = excluded.cause",
                 [
                     (
                         data.line_id,
@@ -210,6 +255,7 @@ def load_day(
                         s.severity_description,
                         s.reason,
                         s.is_planned,
+                        None if s.reason is None else cause_of(s.reason, patterns),
                     )
                     for s in data.status
                 ],
@@ -262,7 +308,8 @@ def drop_before(conn: Conn, line_id: str, keep_from: date) -> int:
             "delete from load_run where line_id = %s and london_date < %s", (line_id, keep_from)
         ).rowcount
         conn.execute(
-            "delete from pass where line_id = %s and london_date < %s", (line_id, keep_from)
+            "delete from station_day where line_id = %s and london_date < %s",
+            (line_id, keep_from),
         )
         conn.execute(
             "delete from poll_gap where line_id = %s and london_date < %s", (line_id, keep_from)

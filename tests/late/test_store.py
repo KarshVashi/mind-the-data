@@ -6,7 +6,8 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from mtd_late import store
+from mtd_late import seeds, store
+from mtd_late.causes import compile_patterns
 from mtd_late.londontime import day_bounds
 from mtd_late.source import DayData, Pass, RouteStop, Station, StatusInterval
 from mtd_pg.cluster import Cluster
@@ -16,6 +17,8 @@ from .helpers import HOURS, LINE, OXC, STD, Conn, at, table_rows
 
 DAY = date(2026, 12, 10)
 MINUTE = timedelta(minutes=1)
+CENTRAL = store.LineInfo("Central", "tube", 15)
+PATTERNS = compile_patterns(seeds.cause_patterns())
 
 
 def polls(day: date, *, hole: tuple[datetime, datetime] | None = None) -> tuple[datetime, ...]:
@@ -47,9 +50,12 @@ def day_data(
 
 
 def status_run(
-    starts_at: datetime, ends_at: datetime, description: str = "Good Service"
+    starts_at: datetime,
+    ends_at: datetime,
+    description: str = "Good Service",
+    reason: str | None = None,
 ) -> StatusInterval:
-    return StatusInterval(starts_at, ends_at, False, description, None, False)
+    return StatusInterval(starts_at, ends_at, False, description, reason, False)
 
 
 def train(vehicle: str, leaves: datetime) -> list[Pass]:
@@ -60,7 +66,14 @@ def train(vehicle: str, leaves: datetime) -> list[Pass]:
 
 
 def load(conn: Conn, data: DayData) -> store.DayCounts:
-    return store.load_day(conn, data, day_kind="weekday", is_strike=False, source_commit="abc123")
+    return store.load_day(
+        conn,
+        data,
+        day_kind="weekday",
+        is_strike=False,
+        source_commit="abc123",
+        patterns=PATTERNS,
+    )
 
 
 def test_migrating_again_applies_nothing(conn: Conn) -> None:
@@ -79,13 +92,18 @@ def test_reference_keeps_only_stations_on_the_routes(conn: Conn) -> None:
         RouteStop("inbound", 1, 1, STD),
         RouteStop("inbound", 1, 2, OXC),
     ]
-    assert store.replace_reference(conn, LINE, stations, stops, HOURS) == 2
+    assert store.replace_reference(conn, LINE, stations, stops, HOURS, CENTRAL) == 2
     # Listed in inbound order.
     assert conn.execute("select station_id, line_order from station order by 2").fetchall() == [
         (STD, 1),
         (OXC, 2),
     ]
-    assert store.replace_reference(conn, LINE, stations, stops[2:3], {"sun": (195, 1470)}) == 1
+    renamed = store.LineInfo("Central line", "tube", 15)
+    assert (
+        store.replace_reference(conn, LINE, stations, stops[2:3], {"sun": (195, 1470)}, renamed)
+        == 1
+    )
+    assert conn.execute("select line_name from line").fetchall() == [("Central line",)]
     assert conn.execute("select station_id from station").fetchall() == [(STD,)]
     assert conn.execute("select count(*) from route_stop").fetchone() == (1,)
     assert conn.execute("select day_type from service_hours").fetchall() == [("sun",)]
@@ -152,7 +170,7 @@ def test_old_days_are_dropped(conn: Conn) -> None:
         )
     assert store.drop_before(conn, LINE, date(2026, 12, 5)) == 1
     assert store.loaded_days(conn, LINE) == {DAY}
-    for table in ("pass", "poll_gap"):
+    for table in ("station_day", "poll_gap"):
         query = sql.SQL("select distinct london_date from {}").format(sql.Identifier(table))
         assert conn.execute(query).fetchall() == [(DAY,)]
     assert conn.execute("select starts_at from status").fetchall() == [(at(DAY, "05:00"),)]
@@ -173,7 +191,16 @@ def test_the_reader_can_read_and_do_nothing_else(pg_cluster: Cluster) -> None:
         store.grant_reader(owner, "late_reader")
         # A table a later migration adds is readable without a new grant.
         owner.execute("create table later (id integer)")
-    tables = ("station", "route_stop", "service_hours", "pass", "status", "poll_gap", "load_run")
+    tables = (
+        "line",
+        "station",
+        "route_stop",
+        "service_hours",
+        "station_day",
+        "status",
+        "poll_gap",
+        "load_run",
+    )
     with connect(pg_cluster.conninfo(name, user="late_reader"), autocommit=True) as reader:
         for table in (*tables, "later"):
             query = sql.SQL("select count(*) from {}").format(sql.Identifier(table))
@@ -181,7 +208,7 @@ def test_the_reader_can_read_and_do_nothing_else(pg_cluster: Cluster) -> None:
         for statement in (
             "insert into later values (1)",
             "update load_run set passes = 0",
-            "delete from pass",
+            "delete from station_day",
             "truncate status",
             "create table mine (id integer)",
         ):
@@ -210,3 +237,50 @@ def test_a_reader_that_can_write_through_a_role_is_refused(conn: Conn) -> None:
 def test_a_reader_must_exist(conn: Conn) -> None:
     with pytest.raises(ValueError, match="no role named"):
         store.grant_reader(conn, "late_nobody")
+
+
+def test_a_day_is_one_row_per_station_and_direction_in_time_order(conn: Conn) -> None:
+    passes = [*train("102", at(DAY, "08:40")), *train("101", at(DAY, "08:30"))]
+    passes.append(Pass("outbound", STD, "301", at(DAY, "09:00")))
+    load(conn, day_data(DAY, passes))
+    start, _ = day_bounds(DAY)
+    rows = conn.execute(
+        "select direction, station_id, day_start, seconds, vehicles from station_day"
+        " order by direction, station_id"
+    ).fetchall()
+    eight_thirty = 8 * 3600 + 30 * 60
+    assert rows == [
+        ("inbound", OXC, start, [eight_thirty + 1200, eight_thirty + 1800], ["101", "102"]),
+        ("inbound", STD, start, [eight_thirty, eight_thirty + 600], ["101", "102"]),
+        ("outbound", STD, start, [9 * 3600], ["301"]),
+    ]
+
+
+def test_seconds_count_from_the_london_midnight_in_summer_too() -> None:
+    summer = date(2026, 7, 1)
+    start, _ = day_bounds(summer)
+    rows = store.station_days([("inbound", STD, at(summer, "00:05"), "1")], start)
+    assert rows == [("inbound", STD, [300], ["1"])]
+
+
+def test_the_cause_is_stored_with_each_status_run(conn: Conn) -> None:
+    status = [
+        status_run(at(DAY, "05:00"), at(DAY, "08:00")),
+        status_run(
+            at(DAY, "08:00"),
+            at(DAY, "09:00"),
+            "Severe Delays",
+            "Central Line: Severe delays while we fix a signal failure at Queensway.",
+        ),
+        status_run(at(DAY, "09:00"), at(DAY, "10:00"), "Minor Delays", "Minor delays."),
+    ]
+    load(conn, day_data(DAY, status=status))
+    assert conn.execute("select cause from status order by starts_at").fetchall() == [
+        (None,),
+        ("Signal failures",),
+        ("No cause given",),
+    ]
+
+
+def test_the_old_per_train_table_is_gone(conn: Conn) -> None:
+    assert conn.execute("select to_regclass('public.pass')").fetchone() == (None,)
