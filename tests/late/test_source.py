@@ -63,6 +63,19 @@ def test_status_is_every_run_overlapping_the_day() -> None:
     assert "interval_end_utc > timestamp '2026-06-30 23:00:00'" in sql
 
 
+def test_status_runs_are_cut_where_tfls_reason_changes() -> None:
+    # Checked against the dev tables: the Central's 7 runs over 12 November came
+    # back as 8 pieces covering the same 1,691 minutes, a Minor Delays run cut
+    # where TfL changed "a faulty track" to "train cancellations".
+    sql = source.status_sql("central", date(2026, 11, 12))
+    assert "from int_status_intervals" in sql
+    assert "inner join int_line_minute_status as minutes" in sql
+    assert "partition by run_start, reason order by minute_utc" in sql
+    assert "group by pieces.run_start, pieces.reason, pieces.piece" in sql
+    # Pieces of a run outside the day are left to the days they fall on.
+    assert "min(pieces.minute_utc) < timestamp '2026-11-13 00:00:00'" in sql
+
+
 def test_read_day_parses_each_table() -> None:
     athena = FakeAthena(
         {
