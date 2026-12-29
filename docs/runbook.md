@@ -891,9 +891,24 @@ The image from ADR-023 reads `station_day`, which migration `0002_every_line` ad
 5. **Let the store fill.** The load reads newest days first, Central first. Six lines from 17 November is about 250 line-days; if the 20-minute step stops before the oldest, the next run carries on. Until a day is loaded, answers for it say not known.
 6. **Check** `/health` (a date for each of the six lines) and `/lines` (the Central only).
 
+The store should come to about 63 MB at 56 days for the six lines (47 MB for 42 days on a local load from the prod tables, 2026-12-29), against Neon's free 0.5 GB.
+
+If something goes wrong on the way:
+
+- **`late_migrate` never shows** because the station build failed and the load step was skipped: don't deploy. Fix the build and run `transform-daily` again, or apply the migration on its own with `uv run --locked python -m mtd_late migrate` as `late_writer` (the setup's shell steps), then deploy.
+- **The migration fails on its lock timeout** (10 seconds) because a reader held the old table: the load step logs the error and changes nothing. Run `transform-daily` again; the next try usually finds no reader in the way.
+- **The new image fails to build or start:** there is no way back to the old image, because the migration dropped `pass`. Fix forward and deploy again; until then the page says it cannot answer. Everything in the store can be loaded again from prod.
+- **Never run `migrate` from your own machine against the live store before merging.** The live image would lose `pass` at once.
+
 ### Showing another line
 
-A loaded line is not on the page until it is in `SHOWN_LINES` (`late/mtd_late/lines.py`). Before adding it, run the incident check of [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md) for that line, add the results to a data-quality page, and keep the line out if its ordinary times give a Yes. Then add it in a pull request that links the page. To look at every loaded line without showing it, set `LATE_SHOWN_LINES` (comma-separated ids) on a local or preview service only, never on the live one.
+A loaded line is not on the page until it is in `SHOWN_LINES` (`late/mtd_late/lines.py`). Before adding it, run the incident check of [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md) for that line, add the results to a data-quality page, and keep the line out if its ordinary times give a Yes. The six loaded lines were checked on 2026-12-29 ([data-quality/2026-12-29-late-checker-six-lines.md](data-quality/2026-12-29-late-checker-six-lines.md)). Then add it in a pull request that links the page. To look at every loaded line without showing it, set `LATE_SHOWN_LINES` (comma-separated ids) on a local or preview service only, never on the live one.
+
+### The refund outlook
+
+The cause and the refund outlook (ADR-023) are built but off: `SHOW_REFUND_OUTLOOK` in `late/mtd_late/causes.py` is false, so a Yes carries D81's refund note. Once the owner accepts ADR-023, switch it on in a pull request that sets it to true. To see the outlook before then, set `LATE_REFUND_OUTLOOK=1` on a local or preview service only.
+
+The load works out every stored cause again on each run (`causes_changed` in its `late_load_line` log line), so an edit to `disruption_cause_patterns` reaches days already loaded at the next run, with no reload.
 
 ### Day to day
 
