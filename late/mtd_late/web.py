@@ -8,8 +8,9 @@ question.
 
 import json
 import logging
+import os
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
@@ -20,6 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from psycopg.rows import TupleRow
 from starlette.middleware.base import RequestResponseEndpoint
 
+from mtd_late.lines import SHOWN_LINES
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
 from mtd_late.lookup import (
     Answer,
@@ -28,6 +30,7 @@ from mtd_late.lookup import (
     Said,
     StationInfo,
     answer,
+    line_info,
     line_stations,
     lines,
     message,
@@ -193,14 +196,27 @@ def _bad_time(exc: AskedTimeError) -> JSONResponse:
     return JSONResponse({"detail": detail}, status_code=422, headers=BRIEF)
 
 
+def shown_lines(environ: Mapping[str, str] | None = None) -> frozenset[str]:
+    """The lines the page and API answer for: LATE_SHOWN_LINES (comma-separated), else SHOWN_LINES.
+
+    The nightly load fills every line in CHECKER_LINES, so a line's days are
+    ready the moment its incident check is written up and it is listed here.
+    """
+    env = os.environ if environ is None else environ
+    listed = [line.strip() for line in env.get("LATE_SHOWN_LINES", "").split(",") if line.strip()]
+    return frozenset(listed or SHOWN_LINES)
+
+
 def create_app(
     conninfo: str | None,
     *,
     now: Callable[[], datetime] = utc_now,
     retry_delay: float = 1.0,
     sleep: Callable[[float], None] = time.sleep,
+    shown: Collection[str] | None = None,
 ) -> FastAPI:
     db = Database(conninfo, retry_delay=retry_delay, sleep=sleep)
+    shown = shown_lines() if shown is None else frozenset(shown)
     # No generated docs: they would load script from elsewhere.
     app = FastAPI(
         title="Was my train really late?", docs_url=None, redoc_url=None, openapi_url=None
@@ -272,7 +288,7 @@ def create_app(
     def line_list() -> JSONResponse:
         try:
             with db.reading() as conn:
-                found = lines(conn)
+                found = lines(conn, shown)
         except Unavailable:
             return JSONResponse(
                 {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
@@ -280,7 +296,12 @@ def create_app(
         return JSONResponse(
             {
                 "lines": [
-                    {"id": f.line_id, "name": f.name, "refund_minutes": f.refund_minutes}
+                    {
+                        "id": f.line_id,
+                        "name": f.name,
+                        "label": f.label,
+                        "refund_minutes": f.refund_minutes,
+                    }
                     for f in found
                 ]
             },
@@ -291,6 +312,7 @@ def create_app(
     def stations(line_id: Annotated[str, Path(max_length=40)]) -> JSONResponse:
         try:
             with db.reading() as conn:
+                line_info(conn, line_id, shown)
                 found = line_stations(conn, line_id)
         except Refused as exc:
             return _refused(exc)
@@ -316,7 +338,7 @@ def create_app(
             return _bad_time(exc)
         try:
             with db.reading() as conn:
-                result = answer(conn, line, from_id, to, asked_at, now=now())
+                result = answer(conn, line, from_id, to, asked_at, now=now(), shown=shown)
         except Refused as exc:
             return _refused(exc)
         except Unavailable:
@@ -344,7 +366,7 @@ def create_app(
         status, headers = 200, BRIEF
         try:
             with db.reading() as conn:
-                loaded = lines(conn)
+                loaded = lines(conn, shown)
                 ids = [found_line.line_id for found_line in loaded]
                 line_id = line if line in ids else (ids[0] if ids else None)
                 if line_id is not None:
@@ -353,7 +375,13 @@ def create_app(
                     try:
                         asked_at = parse_asked_at(at)
                         result = answer(
-                            conn, line or line_id or "", from_id, to, asked_at, now=moment
+                            conn,
+                            line or line_id or "",
+                            from_id,
+                            to,
+                            asked_at,
+                            now=moment,
+                            shown=shown,
                         )
                     except AskedTimeError as exc:
                         status, problem = 422, Problem(exc.message, exc.readings)

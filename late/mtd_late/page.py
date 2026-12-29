@@ -395,7 +395,7 @@ def _answer(result: Answer, now: datetime) -> str:
             "so it does not prove that none did.</p>"
         )
     lines.append(_said(result))
-    if result.strike_day:
+    if result.strike_day and result.refund is None:
         lines.append(
             "<p>A strike was called for this day. TfL does not refund delays caused by strikes.</p>"
         )

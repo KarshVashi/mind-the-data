@@ -32,7 +32,8 @@ KEEP_DAYS = COMPARE_DAYS
 MORE_THAN_READ_SQL = """
 select
     has_table_privilege(roles.rolname, 'load_run', 'insert')
-    or has_table_privilege(roles.rolname, 'station_day', 'delete')
+    or has_table_privilege(roles.rolname, 'load_run', 'update')
+    or has_table_privilege(roles.rolname, 'load_run', 'delete')
     or roles.rolsuper
     or roles.rolcreaterole
     or roles.rolcreatedb
@@ -43,7 +44,7 @@ where roles.rolname = coalesce(%s::name, current_user)
 
 
 @dataclass(frozen=True)
-class LineInfo:
+class LineRow:
     """The line's row: its name and mode from lines.csv, and TfL's refund threshold."""
 
     line_name: str
@@ -121,7 +122,7 @@ def replace_reference(
     stations: Sequence[Station],
     stops: Sequence[RouteStop],
     hours: Mapping[str, tuple[int, int]],
-    line: LineInfo,
+    line: LineRow,
 ) -> int:
     """Replace a line's row, stations, routes and service hours. Returns the stations kept.
 
@@ -181,11 +182,11 @@ def station_days(
     for direction, station_id, pass_time, vehicle_id in passes:
         seconds = int((pass_time - day_start).total_seconds())
         grouped[(direction, station_id)].append((seconds, vehicle_id))
-    return [
-        (direction, station_id, [s for s, _ in rows], [v for _, v in rows])
-        for (direction, station_id), rows in sorted(grouped.items())
-        for rows in [sorted(rows)]
-    ]
+    found = []
+    for (direction, station_id), rows in sorted(grouped.items()):
+        ordered = sorted(rows)
+        found.append((direction, station_id, [s for s, _ in ordered], [v for _, v in ordered]))
+    return found
 
 
 def load_day(
@@ -197,8 +198,7 @@ def load_day(
     source_commit: str,
     patterns: Sequence[Pattern],
 ) -> DayCounts:
-    """Replace one line's London day: trains at stations, collection gaps, status and its
-    load_run row."""
+    """Replace one line's London day: its trains at stations, gaps, status and load_run row."""
     start, end = day_bounds(data.london_date)
     gaps = collection_gaps(data.polled_at, start, end)
     # The same train at the same station and moment can come from two visits

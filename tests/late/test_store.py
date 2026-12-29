@@ -17,7 +17,7 @@ from .helpers import HOURS, LINE, OXC, STD, Conn, at, table_rows
 
 DAY = date(2026, 12, 10)
 MINUTE = timedelta(minutes=1)
-CENTRAL = store.LineInfo("Central", "tube", 15)
+CENTRAL = store.LineRow("Central", "tube", 15)
 PATTERNS = compile_patterns(seeds.cause_patterns())
 
 
@@ -98,7 +98,7 @@ def test_reference_keeps_only_stations_on_the_routes(conn: Conn) -> None:
         (STD, 1),
         (OXC, 2),
     ]
-    renamed = store.LineInfo("Central line", "tube", 15)
+    renamed = store.LineRow("Central line", "tube", 15)
     assert (
         store.replace_reference(conn, LINE, stations, stops[2:3], {"sun": (195, 1470)}, renamed)
         == 1
@@ -284,3 +284,37 @@ def test_the_cause_is_stored_with_each_status_run(conn: Conn) -> None:
 
 def test_the_old_per_train_table_is_gone(conn: Conn) -> None:
     assert conn.execute("select to_regclass('public.pass')").fetchone() == (None,)
+
+
+def test_the_migration_to_station_days_runs_over_a_loaded_store(
+    pg_cluster: Cluster, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    # As the live store meets it: 0001 applied with a day loaded, then the load's own
+    # migrate step applies 0002. Every day is to be loaded again; status runs stay.
+    from mtd_pg import migrate as pg_migrate
+
+    name = "late_migration_test"
+    create_database(pg_cluster.conninfo("postgres"), name)
+    first_only = tmp_path_factory.mktemp("migrations")
+    (first_only / "0001_schema.sql").write_text((store.MIGRATIONS / "0001_schema.sql").read_text())
+    with connect(pg_cluster.conninfo(name), autocommit=True) as conn:
+        assert pg_migrate.migrate(conn, first_only, lock_id=store.MIGRATION_LOCK) == ["0001_schema"]
+        conn.execute(
+            "insert into pass values ('central', 'inbound', 'STD', '2026-12-10 08:30Z', '101',"
+            " '2026-12-10')"
+        )
+        conn.execute(
+            "insert into status (line_id, starts_at, ends_at, is_missing, severity_description,"
+            " reason, is_planned) values ('central', '2026-12-10 05:00Z', '2026-12-10 09:00Z',"
+            " false, 'Good Service', null, false)"
+        )
+        conn.execute(
+            "insert into load_run (line_id, london_date, day_kind, is_strike, passes,"
+            " status_intervals, poll_gaps, source_commit)"
+            " values ('central', '2026-12-10', 'weekday', false, 1, 1, 0, 'old')"
+        )
+        assert store.migrate(conn) == ["0002_every_line"]
+        assert conn.execute("select to_regclass('public.pass')").fetchone() == (None,)
+        assert conn.execute("select count(*) from load_run").fetchone() == (0,)
+        assert conn.execute("select count(*), count(cause) from status").fetchone() == (1, 0)
+        assert store.loaded_days(conn, LINE) == set()

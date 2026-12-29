@@ -5,20 +5,27 @@ vehicle id, so a line needs ids that stay with a train between stations
 (seed_vehicle_id_lines, D27) and stations that are not all ends of the line.
 """
 
-# Ids stable and no known board problem: loaded every night.
+# Ids stable and no known board problem: loaded every night. The Central comes
+# first, so after the store is emptied it answers again before the others fill.
 CHECKER_LINES = (
-    "bakerloo",
     "central",
+    "bakerloo",
     "jubilee",
-    "metropolitan",
     "northern",
     "piccadilly",
     "victoria",
 )
 
+# Shown on the page and answered by the API. A loaded line joins once its own
+# check against TfL's incident reports is written up in docs/data-quality
+# (ADR-023); LATE_SHOWN_LINES overrides this, for a local look at every line.
+SHOWN_LINES = ("central",)
+
 # Possible, but each needs its own check against TfL's incident reports first
 # (docs/data-quality/2026-12-26-late-trip-checker.md) before it is loaded.
 CANDIDATE_LINES = {
+    "metropolitan": "vehicle ids are only partly reliable (segment_partial_id_lines), so a train "
+    "can be lost between stations",
     "circle": "boards on the shared section file some trains under the Hammersmith & City (D52), "
     "so a train can go missing at a station and a trip can look slower than it was",
     "hammersmith-city": "boards on the shared section file some trains under the Circle (D52)",

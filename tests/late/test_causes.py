@@ -72,6 +72,9 @@ def test_every_seeded_cause_has_a_reading() -> None:
         ("No service due to strike action.", True),
         ("Reduced service because of industrial action by the RMT.", True),
         ("Severe delays due to a points failure at Stratford.", False),
+        ("Minor delays after a lightning strike damaged signalling.", False),
+        ("Severe delays due to a bridge strike at Stratford.", False),
+        ("No service due to strikes.", True),
     ],
 )
 def test_strikes_are_spotted_in_the_reason(reason: str, strike: bool) -> None:
@@ -153,7 +156,7 @@ def test_good_service_only_or_no_cause_is_hard_to_say() -> None:
     assert outlook(25, 15, said(NO_CAUSE))[1] == (
         "TfL reported a problem but didn't say what caused it."
     )
-    assert "doesn't say whether" in outlook(25, 15, said("Train cancellations"))[1]
+    assert "doesn't say for certain whether" in outlook(25, 15, said("Train cancellations"))[1]
 
 
 def test_every_line_is_covered_considered_or_left_out_with_a_reason() -> None:
@@ -163,3 +166,54 @@ def test_every_line_is_covered_considered_or_left_out_with_a_reason() -> None:
     assert not set(CHECKER_LINES) & (set(CANDIDATE_LINES) | set(LEFT_OUT))
     modes = {row["mode_name"] for row in seeds._rows("lines.csv", seeds.SEEDS)}
     assert modes - set(REFUND_MINUTES) == {"tram"}
+
+
+def test_a_named_cause_whose_side_is_unclear_stops_a_likely() -> None:
+    kind, because = outlook(25, 15, said("Signal failures"), said("Late running"))
+    assert kind == "unclear"
+    assert "signal failures and late running" in because
+
+
+def test_a_named_cause_whose_side_is_unclear_stops_an_unlikely() -> None:
+    kind, _ = outlook(25, 15, said("Customer incidents and illness"), said("Train cancellations"))
+    assert kind == "unclear"
+
+
+def test_part_of_the_status_unrecorded_stops_any_reading() -> None:
+    kind, because = outlook(25, 15, said("Signal failures"), missing=True)
+    assert kind == "unclear"
+    assert because.startswith("We have no record")
+
+
+def test_three_causes_are_listed_with_semicolons() -> None:
+    _, because = outlook(
+        25,
+        15,
+        said("Signal failures"),
+        said("People, animals or objects on the track"),
+        said("Train cancellations"),
+    )
+    assert (
+        "signal failures; people, animals or objects on the track; and train cancellations"
+        in because
+    )
+
+
+def test_no_outlook_says_a_refund_is_owed() -> None:
+    from tests.late.test_web import OWED
+
+    runs = [
+        (),
+        (said("Signal failures"),),
+        (said("Customer incidents and illness"),),
+        (said("Signal failures"), said("Customer incidents and illness")),
+        (said("Engineering works and overruns", planned=True),),
+        (said(NO_CAUSE),),
+        (said("Train cancellations"),),
+    ]
+    for late, minutes in ((25, 15), (20, 30), (40, None)):
+        for run in runs:
+            for strike in (False, True):
+                for missing in (False, True):
+                    _, because = outlook(late, minutes, *run, strike=strike, missing=missing)
+                    assert not OWED.search(because), because

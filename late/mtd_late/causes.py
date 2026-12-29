@@ -25,7 +25,9 @@ NO_CAUSE = "No cause given"
 # Trino's \s (Joni): the folding must match int_status_causes character for character.
 _SPACES = re.compile(r"[ \t\n\x0b\f\r]+")
 # TfL never refunds delays caused by strikes, and the D74 patterns have no strike cause.
-_STRIKE = re.compile(r"(^|[^a-z])(strike|industrial action)")
+# TfL's wordings: "strike action", "industrial action", "due to strikes". A bare
+# "strike" is left out: "a lightning strike" and "a bridge strike" are not strikes.
+_STRIKE = re.compile(r"(^|[^a-z])(strike action|industrial action|strikes)([^a-z]|$)")
 
 CONTROL: dict[str, Control] = {
     "Signal failures": "tfl",
@@ -118,8 +120,14 @@ def _control(said: Disruption) -> Control:
 
 
 def _named(causes: Sequence[str]) -> str:
+    """Causes for a sentence. Semicolons between three or more, because one cause's
+    name ("People, animals or objects on the track") has a comma of its own."""
     words = [c.lower() for c in dict.fromkeys(causes)]
-    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+    if len(words) == 1:
+        return words[0]
+    if len(words) == 2:
+        return f"{words[0]} and {words[1]}"
+    return "; ".join(words[:-1]) + "; and " + words[-1]
 
 
 def refund_outlook(
@@ -147,8 +155,16 @@ def refund_outlook(
             f"On the {line_name}, TfL refunds only delays of {refund_minutes} minutes or more.",
         )
     disruptions = [s for s in said if _is_disruption(s)]
-    if strike_day or any(names_a_strike(s.reason) for s in disruptions):
-        return outlook("unlikely", "TfL doesn't refund delays caused by strikes.")
+    if strike_day:
+        return outlook(
+            "unlikely",
+            "A strike was called for this day, and TfL doesn't refund delays caused by strikes.",
+        )
+    if any(names_a_strike(s.reason) for s in disruptions):
+        return outlook(
+            "unlikely",
+            "TfL's status named a strike, and it doesn't refund delays caused by strikes.",
+        )
     if not disruptions:
         if status_not_recorded:
             return outlook("unclear", "We have no record of what TfL said for part of your trip.")
@@ -157,34 +173,40 @@ def refund_outlook(
             "TfL's status showed no problem on the line during your trip, so it gave no "
             "reason to go on. TfL checks its own records when you claim.",
         )
+    # A stretch with no record could hold any cause, so it never lets a reading stand.
+    if status_not_recorded:
+        return outlook(
+            "unclear",
+            "We have no record of what TfL said for part of your trip, so we can't read its "
+            "reasons.",
+        )
     controls = {_control(s) for s in disruptions}
-    tfl = [s.cause or NO_CAUSE for s in disruptions if _control(s) == "tfl"]
-    outside = [s.cause or NO_CAUSE for s in disruptions if _control(s) == "outside"]
-    if tfl and not outside:
+    causes = [s.cause or NO_CAUSE for s in disruptions]
+    if controls == {"tfl"}:
         return outlook(
             "likely",
-            f"TfL gave {_named(tfl)} as the reason. That is TfL's own equipment, trains or "
+            f"TfL gave {_named(causes)} as the reason. That is TfL's own equipment, trains or "
             "staff, which usually counts as within its control.",
-        )
-    if outside and not tfl:
-        return outlook(
-            "unlikely",
-            f"TfL gave {_named(outside)} as the reason, which TfL usually treats as outside "
-            "its control.",
         )
     if controls == {"planned"}:
         return outlook("unlikely", "TfL had planned changes to the service, which don't qualify.")
-    if tfl and outside:
+    if controls <= {"outside", "planned"}:
+        named = [s.cause or NO_CAUSE for s in disruptions if _control(s) == "outside"]
         return outlook(
-            "unclear",
-            f"TfL gave more than one reason: {_named(tfl + outside)}. Some count as within its "
-            "control and some don't.",
+            "unlikely",
+            f"TfL gave {_named(named)} as the reason, which TfL usually treats as outside "
+            "its control.",
         )
-    causes = [s.cause or NO_CAUSE for s in disruptions]
     if set(causes) == {NO_CAUSE}:
         return outlook("unclear", "TfL reported a problem but didn't say what caused it.")
+    if "tfl" in controls and "outside" in controls:
+        return outlook(
+            "unclear",
+            f"TfL gave more than one reason: {_named(causes)}. Some count as within its "
+            "control and some don't.",
+        )
     return outlook(
         "unclear",
-        f"TfL gave {_named(causes)} as the reason, which doesn't say whether it was within "
-        "TfL's control.",
+        f"TfL gave {_named(causes)} as the reason, which doesn't say for certain whether it "
+        "was within TfL's control.",
     )

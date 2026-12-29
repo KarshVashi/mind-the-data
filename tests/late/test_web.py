@@ -11,6 +11,7 @@ import re
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from html import unescape
 
 import httpx
 import psycopg
@@ -257,6 +258,18 @@ def test_only_a_late_answer_mentions_refunds(conn: Conn, app: FastAPI) -> None:
 def test_a_strike_day_says_strikes_are_not_refunded(conn: Conn, app: FastAPI) -> None:
     conn.execute("update load_run set is_strike = true where london_date = '2026-12-10'")
     html = get(app, "/", trip()).text
+    said = unescape(html)
+    assert (
+        "A strike was called for this day, and TfL doesn't refund delays caused by strikes." in said
+    )
+    assert "Unlikely" in html
+    # The refund block says it once; the page's own strike note is for answers without one.
+    assert html.count("strike was called") == 1
+
+
+def test_a_strike_day_without_a_late_trip_keeps_the_page_note(conn: Conn, app: FastAPI) -> None:
+    conn.execute("update load_run set is_strike = true where london_date = '2026-12-10'")
+    html = get(app, "/", trip(at="2026-12-10T07:25")).text
     assert "A strike was called for this day. TfL does not refund delays caused by strikes." in html
 
 
@@ -624,18 +637,59 @@ def add_second_line(conn: Conn) -> None:
         " values ('hammersmith-city', 'HSC1', 'Aldgate East', false, 1),"
         " ('hammersmith-city', 'HSC2', 'Whitechapel', false, 2)"
     )
+    conn.execute(
+        "insert into load_run (line_id, london_date, day_kind, is_strike, passes,"
+        " status_intervals, poll_gaps, source_commit)"
+        " values ('hammersmith-city', '2026-12-10', 'weekday', false, 0, 0, 0, 'test')"
+    )
 
 
-def test_lines_are_listed_by_name(conn: Conn, app: FastAPI) -> None:
+BOTH = frozenset({"central", "hammersmith-city"})
+
+
+def both_lines(conn: Conn, reader_conninfo: str) -> FastAPI:
+    """The app with a second line loaded and shown. Central comes from the app fixture."""
     add_second_line(conn)
-    response = get(app, "/lines")
+    return create_app(reader_conninfo, now=lambda: NOW, shown=BOTH)
+
+
+def test_lines_are_listed_by_name(conn: Conn, app: FastAPI, reader_conninfo: str) -> None:
+    response = get(both_lines(conn, reader_conninfo), "/lines")
     assert response.status_code == 200
     assert response.json() == {
         "lines": [
-            {"id": "central", "name": "Central", "refund_minutes": 15},
-            {"id": "hammersmith-city", "name": "Hammersmith & City", "refund_minutes": 15},
+            {"id": "central", "name": "Central", "label": "Central line", "refund_minutes": 15},
+            {
+                "id": "hammersmith-city",
+                "name": "Hammersmith & City",
+                "label": "Hammersmith & City line",
+                "refund_minutes": 15,
+            },
         ]
     }
+
+
+def test_a_loaded_line_not_yet_shown_stays_hidden(conn: Conn, app: FastAPI) -> None:
+    add_second_line(conn)
+    assert [line["id"] for line in get(app, "/lines").json()["lines"]] == ["central"]
+    assert get(app, "/lines/hammersmith-city/stations").status_code == 404
+    trip_there = {"line": "hammersmith-city", "from": "HSC1", "to": "HSC2", "at": ASKED}
+    assert get(app, "/trips", trip_there).json()["detail"]["code"] == "unknown_line"
+    assert "Hammersmith" not in get(app, "/").text
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, {"central"}),
+        ("", {"central"}),
+        ("central, jubilee ,", {"central", "jubilee"}),
+    ],
+)
+def test_the_shown_lines_come_from_the_environment(value: str | None, expected: set[str]) -> None:
+    from mtd_late.web import shown_lines
+
+    assert shown_lines({} if value is None else {"LATE_SHOWN_LINES": value}) == expected
 
 
 def test_with_one_line_the_form_has_no_line_picker(app: FastAPI) -> None:
@@ -644,9 +698,10 @@ def test_with_one_line_the_form_has_no_line_picker(app: FastAPI) -> None:
     assert '<option value="central" selected>Central</option>' in html
 
 
-def test_with_two_lines_the_line_is_picked_first(conn: Conn, app: FastAPI) -> None:
-    add_second_line(conn)
-    html = get(app, "/", {"line": "hammersmith-city"}).text
+def test_with_two_lines_the_line_is_picked_first(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    html = get(both_lines(conn, reader_conninfo), "/", {"line": "hammersmith-city"}).text
     assert "Show stations" in html
     assert '<option value="hammersmith-city" selected>Hammersmith &amp; City</option>' in html
     # The trip form carries the line its stations were drawn for.
@@ -655,9 +710,10 @@ def test_with_two_lines_the_line_is_picked_first(conn: Conn, app: FastAPI) -> No
     assert "Aldgate East" in html and "Oxford Circus" not in html
 
 
-def test_an_unknown_line_on_the_page_falls_back_to_the_first(conn: Conn, app: FastAPI) -> None:
-    add_second_line(conn)
-    html = get(app, "/", {"line": "nowhere"}).text
+def test_an_unknown_line_on_the_page_falls_back_to_the_first(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    html = get(both_lines(conn, reader_conninfo), "/", {"line": "nowhere"}).text
     assert '<input type="hidden" name="line" value="central">' in html
 
 
@@ -677,6 +733,29 @@ def test_the_api_gives_the_cause_and_the_refund_outlook(conn: Conn, app: FastAPI
     html = get(app, "/", trip()).text
     assert '<div class="refund likely">' in html
     assert '<p class="outlook">Likely</p>' in html
+
+
+@pytest.mark.parametrize(
+    ("cause", "outlook"),
+    [
+        ("Signal failures", "likely"),
+        ("Customer incidents and illness", "unlikely"),
+        ("Train cancellations", "unclear"),
+    ],
+)
+def test_no_refund_outlook_on_the_page_says_a_refund_is_owed(
+    conn: Conn, app: FastAPI, cause: str, outlook: str
+) -> None:
+    conn.execute(
+        "insert into status (line_id, starts_at, ends_at, is_missing, severity_description,"
+        " reason, is_planned, cause) values (%s, %s, %s, false, 'Severe Delays', 'Delays.',"
+        " false, %s)",
+        (LINE, at(date(2026, 12, 10), "08:00"), at(date(2026, 12, 10), "10:00"), cause),
+    )
+    for path in ("/", "/trips"):
+        text = get(app, path, trip()).text
+        assert OWED.search(text) is None, OWED.search(text)
+    assert get(app, "/trips", trip()).json()["refund"]["outlook"] == outlook
 
 
 def test_a_trip_within_fifteen_minutes_has_no_refund_in_the_api(app: FastAPI) -> None:

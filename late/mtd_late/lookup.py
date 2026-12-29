@@ -6,9 +6,9 @@ trains dbt saw at each station and takes a median.
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
 from math import floor
 from statistics import median
 from typing import Literal
@@ -126,21 +126,27 @@ order by windows.ordinal
 """
 
 
-def lines(conn: Conn) -> list[LineInfo]:
-    """The lines loaded, by name."""
+def lines(conn: Conn, shown: Collection[str] | None = None) -> list[LineInfo]:
+    """The lines with stations and at least one day loaded, by name; only `shown` ones if given.
+
+    A line being filled for the first time stays off the list until a day is in,
+    so the picker never offers a line where every answer is "not loaded".
+    """
     rows = conn.execute(
         "select line.line_id, line.line_name, line.refund_minutes from line"
         " where exists (select 1 from station where station.line_id = line.line_id)"
+        " and exists (select 1 from load_run where load_run.line_id = line.line_id)"
         " order by line.line_name"
     ).fetchall()
-    return [LineInfo(str(r[0]), str(r[1]), None if r[2] is None else int(r[2])) for r in rows]
+    found = [LineInfo(str(r[0]), str(r[1]), None if r[2] is None else int(r[2])) for r in rows]
+    return [line for line in found if shown is None or line.line_id in shown]
 
 
-def line_info(conn: Conn, line_id: str) -> LineInfo:
+def line_info(conn: Conn, line_id: str, shown: Collection[str] | None = None) -> LineInfo:
     row = conn.execute(
         "select line_name, refund_minutes from line where line_id = %s", (line_id,)
     ).fetchone()
-    if row is None:
+    if row is None or (shown is not None and line_id not in shown):
         raise Refused(404, "unknown_line", "The checker does not cover that line.")
     return LineInfo(line_id, str(row[0]), None if row[1] is None else int(row[1]))
 
@@ -241,50 +247,65 @@ def sightings(
     ).fetchall()
     seen: Sightings = defaultdict(list)
     for direction, station_id, day_start, seconds, vehicles in rows:
+        # psycopg gives day_start in the session's time zone, and adding a
+        # timedelta to an aware datetime moves its wall clock; in UTC the two
+        # agree even on a day the London clocks change.
+        start = day_start.astimezone(UTC)
         seen[(str(direction), str(station_id))].extend(
-            (day_start + timedelta(seconds=s), str(v))
-            for s, v in zip(seconds, vehicles, strict=True)
+            (start + timedelta(seconds=s), str(v)) for s, v in zip(seconds, vehicles, strict=True)
         )
     for passes in seen.values():
         passes.sort()
     return seen
 
 
+@dataclass(frozen=True)
+class Leg:
+    """One direction's trains at the two stations, indexed once for every moment asked."""
+
+    leaving: list[tuple[datetime, str]]
+    again: dict[str, list[datetime]] = field(default_factory=dict)
+    arriving: dict[str, list[datetime]] = field(default_factory=dict)
+
+
 def _by_vehicle(passes: Sequence[tuple[datetime, str]]) -> dict[str, list[datetime]]:
     times: dict[str, list[datetime]] = defaultdict(list)
     for moment, vehicle in passes:
         times[vehicle].append(moment)
-    return times
+    return dict(times)
 
 
-def first_arrival(
-    asked_at: datetime,
-    directions: Sequence[str],
-    from_id: str,
-    to_id: str,
-    seen: Sightings,
-) -> datetime | None:
-    """The earliest arrival at to_id of a train that leaves from_id within HORIZON of asked_at.
-
-    A train counts if it reaches to_id within RIDE_LIMIT of leaving. If the same
-    vehicle is back at from_id before it arrives, that pass began an earlier lap,
-    and its later pass is the candidate.
-    """
-    best: datetime | None = None
+def legs(seen: Sightings, directions: Sequence[str], from_id: str, to_id: str) -> list[Leg]:
+    found = []
     for direction in directions:
         leaving = seen.get((direction, from_id), [])
-        again = _by_vehicle(leaving)
-        arriving = _by_vehicle(seen.get((direction, to_id), []))
-        first = bisect_left(leaving, (asked_at, ""))
-        for left_at, vehicle in leaving[first:]:
-            if left_at >= asked_at + HORIZON:
-                break
-            there = arriving.get(vehicle, [])
-            index = bisect_right(there, left_at)
-            if index == len(there) or there[index] >= left_at + RIDE_LIMIT:
+        found.append(
+            Leg(leaving, _by_vehicle(leaving), _by_vehicle(seen.get((direction, to_id), [])))
+        )
+    return found
+
+
+def first_arrival(asked_at: datetime, trip_legs: Sequence[Leg]) -> datetime | None:
+    """The earliest arrival at the second station of a train that leaves the first within
+    HORIZON of asked_at.
+
+    A train counts if it reaches the second station within RIDE_LIMIT of leaving.
+    If the same vehicle is back at the first station before it arrives, that pass
+    began an earlier lap, and its later pass is the candidate.
+    """
+    best: datetime | None = None
+    for leg in trip_legs:
+        leaving = leg.leaving
+        index = bisect_left(leaving, (asked_at, ""))
+        while index < len(leaving) and leaving[index][0] < asked_at + HORIZON:
+            left_at, vehicle = leaving[index]
+            index += 1
+            there = leg.arriving.get(vehicle, [])
+            at = bisect_right(there, left_at)
+            if at == len(there) or there[at] >= left_at + RIDE_LIMIT:
                 continue
-            arrived_at = there[index]
-            back = again[vehicle]
+            arrived_at = there[at]
+            back = leg.again[vehicle]
             later = bisect_right(back, left_at)
             if later < len(back) and back[later] < arrived_at:
                 continue
@@ -304,12 +325,15 @@ def earliest_arrivals(
     """For each asked moment, the earliest arrival at to_id of a train leaving from_id in time."""
     if not asked:
         return {}
+    # Everything a moment needs lies within WINDOW of it, which can run past
+    # London midnight into the next day's rows.
     days = sorted(
         {london_date(moment) for moment in asked}
         | {london_date(moment + WINDOW) for moment in asked}
     )
     seen = sightings(conn, line_id, directions, (from_id, to_id), days)
-    return {moment: first_arrival(moment, directions, from_id, to_id, seen) for moment in asked}
+    trip_legs = legs(seen, directions, from_id, to_id)
+    return {moment: first_arrival(moment, trip_legs) for moment in asked}
 
 
 def gap_overlaps(
@@ -386,9 +410,16 @@ def decide(
 
 
 def answer(
-    conn: Conn, line_id: str, from_id: str, to_id: str, asked_at: datetime, *, now: datetime
+    conn: Conn,
+    line_id: str,
+    from_id: str,
+    to_id: str,
+    asked_at: datetime,
+    *,
+    now: datetime,
+    shown: Collection[str] | None = None,
 ) -> Answer:
-    line = line_info(conn, line_id)
+    line = line_info(conn, line_id, shown)
     from_station, to_station, directions = check_trip(conn, line_id, from_id, to_id)
     check_time(asked_at, now)
     days = loaded_days(conn, line_id)
