@@ -1,11 +1,11 @@
 # Status
 
-Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67, D69, D70, D74 and D75 are open.
+Updated: 2026-12-28. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67, D69, D70, D74 and D75 are open.
 
 ## Where things stand
 
 - The collector has run since 2026-11-04. Since the M8 deploy it also polls `Line/{id}/Arrivals` for every line each minute.
-- Weekly publishing is live: H12 is done and `PUBLISH_ENABLED` is set. `publish-weekly` has run every Monday through 21 December (week 51). The site still shows week 48: see Blockers.
+- Weekly publishing is live: H12 is done and `PUBLISH_ENABLED` is set. `publish-weekly` has run every Monday through 28 December (week 52), and the site shows week 52 again (see below).
 - `OPEN_DATA_ENABLED` is not set, so no monthly open data has gone out. The first run (November) waits on that variable.
 - `STATIONS_PUBLISH_ENABLED` is set: W48 station files were published on 2026-12-03 at 01:44 UTC (509 stations, 338 measured).
 - **The daily build is green again.** `transform-daily` failed on 30 November and 1 December on `assert_measurement_station_weekdays_have_a_schedule`; the timetable weekday carry-forward (D79, #71) fixed it, and the prod rebuild on 3 December passed with no errors. Week 48 was republished on 3 December with measured figures, station, step-free and journey files.
@@ -58,7 +58,7 @@ Updated: 2026-12-26. Every PR updates this page. Decisions waiting on the owner 
 
 ## Blockers and pending
 
-- **Website stuck at week 48.** Publishing is fine: `data.karshvashi.com` lists week 51 as the latest. The site reads a committed snapshot that its weekly refresh updates through a pull request. From 8 December the refresh failed at that last step because GitHub Actions could not create pull requests there; the owner allowed it on 27 December, and the website's PR #24 vendored week 51. The site's build then failed: its journey schema did not accept the band reason `implausible_run_time`, which this repo added in journey schema 0.11.0 on 7 December (documented in site-integration.md). The fix belongs in the website repository; until it is merged the site stays on week 48.
+- **The site is current again (fixed 28 December).** From 8 December the website's weekly refresh could not open its pull request, so karshvashi.com stayed on week 48. The owner allowed GitHub Actions to create pull requests there on 27 December; the website then accepted the band reason `implausible_run_time` (journey schema 0.11.0, 7 December) and vendored weeks 51 and 52. Its refresh now runs every Tuesday at 06:00 UTC, the morning after `publish-weekly`.
 - **Daily build** (above). Until it is fixed and prod is rebuilt, treat the tables built after 29 November as unverified.
 - **M8 acceptance:** the one full ISO week of network-wide data is W48 (23 to 29 November); poll completeness and latency pass (see the data-quality page). The W48 station gate result is recorded in the data-quality page (338 of 509 stations measured) and the station files are published.
 - **Industrial action seed:** `rmt-tube-2026-11-26` is recorded as `held`. The RMT suspended the 17-18 and 19-20 December and 4-5 and 6-7 January strikes (Personnel Today, 16 December); those rows are now `called_off`. The next build and publish restate week 51's strikes-excluded table with those days back in (D39); share cards already posted are not redrawn.
