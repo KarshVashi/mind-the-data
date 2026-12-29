@@ -6,6 +6,11 @@
 -- two arrays in step, the seconds after the day's start and the vehicle at
 -- each. The lookup reads a few of these rows and joins trains in Python.
 
+-- Dropping the old table waits for any reader still in a transaction. A stuck
+-- one fails this run after 10 seconds, and the next load tries again, rather
+-- than holding the load step until its 20 minutes run out.
+set local lock_timeout = '10s';
+
 create table line (
     line_id text primary key,
     line_name text not null,
