@@ -51,7 +51,7 @@ The local copy was loaded through the dev Athena workgroup reading the prod data
 - **Jubilee, Northern and Victoria** pass apart from the Christmas timetables: no other Yes at ordinary times. Victoria gives few Yes answers at all (2 of 929 disrupted), because few of its disruptions were long enough.
 - **Bakerloo** passes at about the Central's level: one unexplained Yes of 240 ordinary answers.
 - **Piccadilly should wait.** Seven ordinary-time Yes answers are trips onto the Uxbridge branch, a branch served by fewer trains, where TfL's status showed no Piccadilly service between Rayners Lane and Uxbridge on 12 days between 28 November and 15 December, giving leaf fall as the reason. Whether trains were cut on these days while Good Service showed needs a closer look. Its most common "no cause" text by hours is that leaf-fall closure, which D74's patterns do not read.
-- **The Christmas timetables affect the live Central page too.** A question about 26 or 27 December is compared with ordinary Saturdays and Sundays, so an early-morning trip on those days reads as late. That needs a rule change (D81) for days with a special timetable.
+- **The Christmas timetables affected the live Central page too.** A question about Boxing Day or the night after it was compared with ordinary Saturdays and Sundays, so an early-morning trip then read as late. D81 now answers Not known on Christmas and New Year service days and leaves them out of usual (Special timetable, amended 2026-12-29), which removes these four.
 - **TfL's words decide the outlook.** Six in ten Yes answers are Hard to say, mostly because TfL gave "train cancellations" or no cause. On the Central, "train cancellations" alone is 383 of 653 disrupted hours in the live store.
 
 ## Size and speed
@@ -61,6 +61,7 @@ The local copy was loaded through the dev Athena workgroup reading the prod data
 
 ## Open decisions
 
-1. Days with a special timetable (24 to 27 December, 31 December, 1 January): answer Not known for them and leave them out as comparison days, or keep comparing them with ordinary days.
-2. Add "leaf fall" to D74's patterns under Flooding and weather. This also changes the league's cause breakdown.
-3. Which lines to show first: Jubilee, Northern, Victoria and Bakerloo pass; Piccadilly waits for the Uxbridge branch to be explained.
+1. Add "leaf fall" to D74's patterns under Flooding and weather. This also changes the league's cause breakdown.
+2. Which lines to show first: Jubilee, Northern, Victoria and Bakerloo pass; Piccadilly waits for the Uxbridge branch to be explained.
+
+Days with a special timetable were decided on 2026-12-29: Not known, and left out as comparison days (D81).
