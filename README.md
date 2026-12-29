@@ -18,7 +18,7 @@ The headline is the **Honesty Gap**: hours in which a line showed Good Service w
 - Terraform modules for the CI roles assumed through GitHub OIDC and for the CloudWatch alarms: [infra/modules/ci_role/](infra/modules/ci_role/), [infra/modules/alarms/](infra/modules/alarms/).
 - dbt models with unit tests on hand-built inputs and singular data tests: [transform/models/marts/_unit_tests.yml](transform/models/marts/_unit_tests.yml), [transform/tests/](transform/tests/).
 - A quality-gate test at `error` severity stops the daily dbt build rather than publishing measured numbers from a bad inference: [transform/tests/assert_measured_hours_pass_the_gate.sql](transform/tests/assert_measured_hours_pass_the_gate.sql).
-- Scheduled workflows for the daily transform, the weekly publish and the daily and weekday-daytime ops checks: [transform-daily.yml](.github/workflows/transform-daily.yml), [publish-weekly.yml](.github/workflows/publish-weekly.yml), [ops-daily.yml](.github/workflows/ops-daily.yml), [ops-daytime.yml](.github/workflows/ops-daytime.yml).
+- Scheduled workflows for the daily transform, the weekly publish and the daily and weekday-daytime ops checks: [transform-daily.yml](.github/workflows/transform-daily.yml), [publish-weekly.yml](.github/workflows/publish-weekly.yml), [ops-daily.yml](.github/workflows/ops-daily.yml), [ops-daytime.yml](.github/workflows/ops-daytime.yml). [late-keepalive.yml](.github/workflows/late-keepalive.yml) keeps the late-trip checker awake by day.
 
 ## How it works
 
