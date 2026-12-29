@@ -282,6 +282,33 @@ def test_the_cause_is_stored_with_each_status_run(conn: Conn) -> None:
     ]
 
 
+def test_causes_are_worked_out_again_after_a_seed_edit(conn: Conn) -> None:
+    leaves = "Piccadilly Line: No service between Rayners Lane and Uxbridge due to leaf fall."
+    status = [
+        status_run(at(DAY, "05:00"), at(DAY, "08:00")),
+        status_run(at(DAY, "08:00"), at(DAY, "09:00"), "Part Suspended", leaves),
+        status_run(at(DAY, "09:00"), at(DAY, "10:00"), "Part Suspended", leaves),
+    ]
+    load(conn, day_data(DAY, status=status))
+    assert conn.execute(
+        "select count(*) from status where cause = 'No cause given'"
+    ).fetchone() == (2,)
+    weather = compile_patterns(
+        [
+            *seeds.cause_patterns(),
+            {"cause": "Flooding and weather", "pattern": "leaf fall", "priority": "1"},
+        ]
+    )
+    assert store.refresh_causes(conn, LINE, weather) == 2
+    assert conn.execute("select cause from status order by starts_at").fetchall() == [
+        (None,),
+        ("Flooding and weather",),
+        ("Flooding and weather",),
+    ]
+    # Nothing left to change: a second refresh touches no rows.
+    assert store.refresh_causes(conn, LINE, weather) == 0
+
+
 def test_the_old_per_train_table_is_gone(conn: Conn) -> None:
     assert conn.execute("select to_regclass('public.pass')").fetchone() == (None,)
 

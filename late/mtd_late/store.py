@@ -300,6 +300,31 @@ def refresh_calendar(
         )
 
 
+def refresh_causes(conn: Conn, line_id: str, patterns: Sequence[Pattern]) -> int:
+    """Work out the cause of every stored reason again, so a seed edit reaches old days.
+
+    Returns the status rows whose cause changed. A line holds a few hundred
+    distinct reasons, so this is cheap next to loading a day.
+    """
+    reasons = [
+        row[0]
+        for row in conn.execute(
+            "select distinct reason from status where line_id = %s and reason is not null",
+            (line_id,),
+        )
+    ]
+    changed = 0
+    with conn.transaction(), conn.cursor() as cur:
+        for reason in reasons:
+            cur.execute(
+                "update status set cause = %s"
+                " where line_id = %s and reason = %s and cause is distinct from %s",
+                (cause := cause_of(reason, patterns), line_id, reason, cause),
+            )
+            changed += cur.rowcount
+    return changed
+
+
 def drop_before(conn: Conn, line_id: str, keep_from: date) -> int:
     """Delete the line's days before keep_from. Returns the days dropped."""
     start, _ = day_bounds(keep_from)

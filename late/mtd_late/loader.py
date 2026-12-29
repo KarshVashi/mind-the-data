@@ -163,6 +163,7 @@ def load_line(
 
     loaded = store.loaded_days(conn, line_id)
     store.refresh_calendar(conn, line_id, {d: day_kind(d, holidays) for d in loaded}, strikes)
+    recaused = store.refresh_causes(conn, line_id, patterns)
     dropped = store.drop_before(conn, line_id, today - timedelta(days=store.KEEP_DAYS))
     if loaded and max(loaded).year > holidays_listed_through(holidays):
         _emit(
@@ -170,7 +171,13 @@ def load_line(
             line=line_id,
             listed_through=holidays_listed_through(holidays),
         )
-    _emit("late_load_line", line=line_id, days_loaded=len(loaded), days_dropped=dropped)
+    _emit(
+        "late_load_line",
+        line=line_id,
+        days_loaded=len(loaded),
+        days_dropped=dropped,
+        causes_changed=recaused,
+    )
     return failures
 
 
