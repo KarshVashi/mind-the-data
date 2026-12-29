@@ -152,6 +152,19 @@ def test_no_train(conn: Conn, app: FastAPI) -> None:
     assert body["took_minutes"] is None
 
 
+def test_a_christmas_question_says_why_it_cannot_be_judged(conn: Conn, app: FastAPI) -> None:
+    mark_days(conn, [date(2026, 12, 24)])
+    body = get(app, "/trips", trip(at="2026-12-24T18:00")).json()
+    assert (body["verdict"], body["reason"]) == ("not_known", "special_timetable")
+    assert body["message"] == (
+        "TfL runs a special timetable over Christmas and New Year, so there is no "
+        "usual time to compare with and we cannot say."
+    )
+    html = get(app, "/", trip(at="2026-12-24T18:00")).text
+    assert "special timetable over Christmas and New Year" in html
+    assert "refund" not in html.lower()
+
+
 def test_not_known_is_an_answer_that_is_cached_briefly(app: FastAPI) -> None:
     response = get(app, "/trips", trip(at="2026-12-21T08:25"))
     assert response.status_code == 200
