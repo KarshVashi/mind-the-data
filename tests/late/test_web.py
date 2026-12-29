@@ -710,6 +710,28 @@ def test_with_two_lines_the_line_is_picked_first(
     assert "Aldgate East" in html and "Oxford Circus" not in html
 
 
+def test_the_page_opens_on_the_central_line_not_the_first_by_name(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    conn.execute(
+        "insert into line (line_id, line_name, mode_name, refund_minutes)"
+        " values ('bakerloo', 'Bakerloo', 'tube', 15)"
+    )
+    conn.execute(
+        "insert into station (line_id, station_id, station_name, is_terminus, line_order)"
+        " values ('bakerloo', 'BAK1', 'Kenton', false, 1), ('bakerloo', 'BAK2', 'Baker Street', false, 2)"
+    )
+    conn.execute(
+        "insert into load_run (line_id, london_date, day_kind, is_strike, passes,"
+        " status_intervals, poll_gaps, source_commit)"
+        " values ('bakerloo', '2026-12-10', 'weekday', false, 0, 0, 0, 'test')"
+    )
+    both = create_app(reader_conninfo, now=lambda: NOW, shown={"central", "bakerloo"})
+    html = get(both, "/").text
+    assert '<option value="central" selected>Central</option>' in html
+    assert '<input type="hidden" name="line" value="central">' in html
+
+
 def test_an_unknown_line_on_the_page_falls_back_to_the_first(
     conn: Conn, app: FastAPI, reader_conninfo: str
 ) -> None:

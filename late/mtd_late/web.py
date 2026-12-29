@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from psycopg.rows import TupleRow
 from starlette.middleware.base import RequestResponseEndpoint
 
-from mtd_late.lines import SHOWN_LINES
+from mtd_late.lines import CHECKER_LINES, SHOWN_LINES
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
 from mtd_late.lookup import (
     Answer,
@@ -196,6 +196,12 @@ def _bad_time(exc: AskedTimeError) -> JSONResponse:
     return JSONResponse({"detail": detail}, status_code=422, headers=BRIEF)
 
 
+def _first_line(ids: Sequence[str]) -> str | None:
+    """The line the page opens on: the first in CHECKER_LINES order (the Central first,
+    the line with the longest record), not the first by name."""
+    return next((line for line in CHECKER_LINES if line in ids), ids[0] if ids else None)
+
+
 def shown_lines(environ: Mapping[str, str] | None = None) -> frozenset[str]:
     """The lines the page and API answer for: LATE_SHOWN_LINES (comma-separated), else SHOWN_LINES.
 
@@ -368,7 +374,7 @@ def create_app(
             with db.reading() as conn:
                 loaded = lines(conn, shown)
                 ids = [found_line.line_id for found_line in loaded]
-                line_id = line if line in ids else (ids[0] if ids else None)
+                line_id = line if line in ids else _first_line(ids)
                 if line_id is not None:
                     found = line_stations(conn, line_id)
                 if from_id and to and at:
