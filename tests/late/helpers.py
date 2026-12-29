@@ -15,6 +15,12 @@ from psycopg.rows import TupleRow
 
 from mtd_late.londontime import LONDON, bank_holidays, day_bounds, day_kind
 
+# Words that would tell someone a refund is owed. Only TfL decides.
+OWED = re.compile(
+    r"\b(owed|entitled|eligible|guaranteed|you will get|you'll get|you can claim|claim your)\b",
+    re.IGNORECASE,
+)
+
 Conn = psycopg.Connection[TupleRow]
 LINE = "central"
 EPP, STD, LST, BNK, OXC, WRP, BRA, BRE = "EPP", "STD", "LST", "BNK", "OXC", "WRP", "BRA", "BRE"

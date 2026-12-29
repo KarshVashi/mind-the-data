@@ -7,7 +7,6 @@ TestClient (which warns, and warnings fail the tests here).
 import asyncio
 import hashlib
 import json
-import re
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -19,13 +18,24 @@ import pytest
 from fastapi import FastAPI
 
 from mtd_late import page
+from mtd_late.causes import SHOW_REFUND_OUTLOOK
 from mtd_late.lookup import Answer, StationInfo, decide
-from mtd_late.web import BRIEF, NO_STORE, SETTLED, UNAVAILABLE, Database, Unavailable, create_app
+from mtd_late.web import (
+    BRIEF,
+    NO_STORE,
+    SETTLED,
+    UNAVAILABLE,
+    Database,
+    Unavailable,
+    create_app,
+    refund_outlook_shown,
+)
 
 from .helpers import (
     DECEMBER_WEEKDAYS,
     LINE,
     NOW,
+    OWED,
     OXC,
     STD,
     Conn,
@@ -36,11 +46,6 @@ from .helpers import (
 )
 
 ASKED = "2026-12-10T08:25"
-# Words that would tell someone a refund is owed. Only TfL decides.
-OWED = re.compile(
-    r"\b(owed|entitled|eligible|guaranteed|you will get|you'll get|you can claim|claim your)\b",
-    re.IGNORECASE,
-)
 
 
 def get(app: FastAPI, path: str, params: dict[str, str] | None = None) -> httpx.Response:
@@ -66,7 +71,8 @@ def app(conn: Conn, reader_conninfo: str) -> FastAPI:
         else:
             regular_day(conn, day)
     mark_days(conn, DECEMBER_WEEKDAYS)
-    return create_app(reader_conninfo, now=lambda: NOW)
+    # Most tests here cover the refund outlook; the live default, off, has its own below.
+    return create_app(reader_conninfo, now=lambda: NOW, outlook=True)
 
 
 def down() -> FastAPI:
@@ -782,3 +788,45 @@ def test_no_refund_outlook_on_the_page_says_a_refund_is_owed(
 
 def test_a_trip_within_fifteen_minutes_has_no_refund_in_the_api(app: FastAPI) -> None:
     assert get(app, "/trips", trip(at="2026-12-10T07:25")).json()["refund"] is None
+
+
+# ---- the outlook switched off, as it is until ADR-023 is accepted -----------------------
+
+
+def test_the_outlook_is_off_unless_switched_on() -> None:
+    assert SHOW_REFUND_OUTLOOK is False
+    assert refund_outlook_shown({}) is False
+    assert refund_outlook_shown({"LATE_REFUND_OUTLOOK": "1"}) is True
+    assert refund_outlook_shown({"LATE_REFUND_OUTLOOK": " TRUE "}) is True
+    assert refund_outlook_shown({"LATE_REFUND_OUTLOOK": "0"}) is False
+
+
+def test_with_the_outlook_off_a_late_answer_keeps_d81s_refund_note(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    conn.execute(
+        "insert into status (line_id, starts_at, ends_at, is_missing, severity_description,"
+        " reason, is_planned, cause) values (%s, %s, %s, false, 'Severe Delays',"
+        " 'Severe delays while we fix a signal failure.', false, 'Signal failures')",
+        (LINE, at(date(2026, 12, 10), "08:00"), at(date(2026, 12, 10), "10:00")),
+    )
+    plain = create_app(reader_conninfo, now=lambda: NOW)
+    body = get(plain, "/trips", trip()).json()
+    assert body["verdict"] == "late_15"
+    assert "refund" not in body
+    assert body["tfl_said"][0]["reason"] == "Severe delays while we fix a signal failure."
+    assert "cause" not in body["tfl_said"][0]
+    html = get(plain, "/", trip()).text
+    assert page.REFUND_NOTE in html
+    assert f'href="{page.REFUNDS_URL}"' in html
+    assert "Refund from TfL?" not in html
+    assert 'class="refund' not in html
+
+
+def test_with_the_outlook_off_a_strike_day_keeps_both_notes(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    conn.execute("update load_run set is_strike = true where london_date = '2026-12-10'")
+    html = get(create_app(reader_conninfo, now=lambda: NOW), "/", trip()).text
+    assert "A strike was called for this day. TfL does not refund delays caused by strikes." in html
+    assert page.REFUND_NOTE in html

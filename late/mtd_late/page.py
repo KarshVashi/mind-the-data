@@ -48,6 +48,12 @@ DESCRIPTION = (
 METHOD_URL = (
     "https://github.com/KarshVashi/mind-the-data/blob/main/docs/methodology.md#late-trip-checker"
 )
+# D81's refund note, for a late answer while the refund outlook is off (ADR-023).
+REFUND_NOTE = (
+    "TfL may refund a Tube trip delayed by 15 minutes or more. It does not refund "
+    "delays it says were outside its control, such as security alerts, customer "
+    "incidents and bad weather, or planned works and strikes. Only TfL can decide."
+)
 REFUND_WORDS = {"likely": "Likely", "unlikely": "Unlikely", "unclear": "Hard to say"}
 REFUND_HOW = (
     "This is our reading of the reason TfL gave at the time, not TfL&#8217;s decision: "
@@ -401,6 +407,10 @@ def _answer(result: Answer, now: datetime) -> str:
         )
     if result.refund is not None:
         lines.append(_refund(result.refund))
+    elif result.verdict == "late_15":
+        lines.append(
+            f'<p>{_e(REFUND_NOTE)} See <a href="{REFUNDS_URL}">TfL&#8217;s refunds page</a>.</p>'
+        )
     if result.data_to is not None:
         lines.append(
             '<p class="small">Train times are estimates from TfL&#8217;s arrival boards, '

@@ -12,6 +12,7 @@ import os
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
@@ -21,6 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from psycopg.rows import TupleRow
 from starlette.middleware.base import RequestResponseEndpoint
 
+from mtd_late.causes import SHOW_REFUND_OUTLOOK
 from mtd_late.lines import CHECKER_LINES, SHOWN_LINES
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
 from mtd_late.lookup import (
@@ -134,20 +136,24 @@ def _station(station: StationInfo) -> dict[str, object]:
     }
 
 
-def _said(said: Said) -> dict[str, object]:
-    return {
+def _said(said: Said, *, outlook: bool) -> dict[str, object]:
+    fields: dict[str, object] = {
         "from": _iso(said.starts_at),
         "to": _iso(said.ends_at),
         "status": said.status,
         "reason": said.reason,
-        "cause": said.cause,
-        "planned": said.is_planned,
     }
+    if outlook:
+        fields["cause"] = said.cause
+    fields["planned"] = said.is_planned
+    return fields
 
 
-def answer_json(result: Answer) -> dict[str, object]:
+def answer_json(result: Answer, *, outlook: bool = True) -> dict[str, object]:
+    """The API's answer. Without the outlook (ADR-023 not yet accepted), it has no
+    cause on what TfL said and no refund field, as D81 settled it."""
     refund = result.refund
-    return {
+    body: dict[str, object] = {
         "line": result.line_id,
         "line_name": result.line_name,
         "from": {"id": result.from_station.station_id, "name": result.from_station.name},
@@ -162,19 +168,30 @@ def answer_json(result: Answer) -> dict[str, object]:
         "compared_days": result.compared_days,
         "late_minutes": result.late_minutes,
         "arrived_at": _iso(result.arrived_at),
-        "tfl_said": [_said(s) for s in result.tfl_said],
+        "tfl_said": [_said(s, outlook=outlook) for s in result.tfl_said],
         "status_not_recorded": result.status_not_recorded,
         "strike_day": result.strike_day,
         "data_to": _day(result.data_to),
-        # Only for a trip 15 minutes or more longer than usual; never a decision.
-        "refund": None
-        if refund is None
-        else {
-            "outlook": refund.outlook,
-            "because": refund.because,
-            "refund_minutes": refund.refund_minutes,
-        },
     }
+    if outlook:
+        # Only for a trip 15 minutes or more longer than usual; never a decision.
+        body["refund"] = (
+            None
+            if refund is None
+            else {
+                "outlook": refund.outlook,
+                "because": refund.because,
+                "refund_minutes": refund.refund_minutes,
+            }
+        )
+    return body
+
+
+def without_outlook(result: Answer) -> Answer:
+    """The answer as D81 settled it: no cause on what TfL said, and no refund outlook."""
+    return replace(
+        result, refund=None, tfl_said=tuple(replace(s, cause=None) for s in result.tfl_said)
+    )
 
 
 def _cache_for(result: Answer) -> dict[str, str]:
@@ -213,6 +230,18 @@ def shown_lines(environ: Mapping[str, str] | None = None) -> frozenset[str]:
     return frozenset(listed or SHOWN_LINES)
 
 
+def refund_outlook_shown(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether answers carry the cause and the refund outlook: LATE_REFUND_OUTLOOK
+    (1 or 0), else SHOW_REFUND_OUTLOOK. Off, the page keeps D81's refund note."""
+    env = os.environ if environ is None else environ
+    value = env.get("LATE_REFUND_OUTLOOK", "").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    return SHOW_REFUND_OUTLOOK
+
+
 def create_app(
     conninfo: str | None,
     *,
@@ -220,9 +249,15 @@ def create_app(
     retry_delay: float = 1.0,
     sleep: Callable[[float], None] = time.sleep,
     shown: Collection[str] | None = None,
+    outlook: bool | None = None,
 ) -> FastAPI:
     db = Database(conninfo, retry_delay=retry_delay, sleep=sleep)
     shown = shown_lines() if shown is None else frozenset(shown)
+    with_outlook = refund_outlook_shown() if outlook is None else outlook
+
+    def settled(result: Answer) -> Answer:
+        return result if with_outlook else without_outlook(result)
+
     # No generated docs: they would load script from elsewhere.
     app = FastAPI(
         title="Was my train really late?", docs_url=None, redoc_url=None, openapi_url=None
@@ -344,7 +379,7 @@ def create_app(
             return _bad_time(exc)
         try:
             with db.reading() as conn:
-                result = answer(conn, line, from_id, to, asked_at, now=now(), shown=shown)
+                result = settled(answer(conn, line, from_id, to, asked_at, now=now(), shown=shown))
         except Refused as exc:
             return _refused(exc)
         except Unavailable:
@@ -352,7 +387,7 @@ def create_app(
                 {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
             )
         request.state.verdict = result.verdict
-        return JSONResponse(answer_json(result), headers=_cache_for(result))
+        return JSONResponse(answer_json(result, outlook=with_outlook), headers=_cache_for(result))
 
     @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
     def index(
@@ -380,14 +415,16 @@ def create_app(
                 if from_id and to and at:
                     try:
                         asked_at = parse_asked_at(at)
-                        result = answer(
-                            conn,
-                            line or line_id or "",
-                            from_id,
-                            to,
-                            asked_at,
-                            now=moment,
-                            shown=shown,
+                        result = settled(
+                            answer(
+                                conn,
+                                line or line_id or "",
+                                from_id,
+                                to,
+                                asked_at,
+                                now=moment,
+                                shown=shown,
+                            )
                         )
                     except AskedTimeError as exc:
                         status, problem = 422, Problem(exc.message, exc.readings)
