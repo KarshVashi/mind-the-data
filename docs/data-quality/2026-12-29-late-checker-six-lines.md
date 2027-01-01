@@ -62,6 +62,6 @@ The local copy was loaded through the dev Athena workgroup reading the prod data
 ## Open decisions
 
 1. Add "leaf fall" to D74's patterns under Flooding and weather. This also changes the league's cause breakdown.
-2. Which lines to show first: Jubilee, Northern, Victoria and Bakerloo pass; Piccadilly waits for the Uxbridge branch to be explained.
+2. Which lines to show first: Jubilee, Northern, Victoria and Bakerloo pass; Piccadilly waits for the Uxbridge branch to be explained. (Decided 2027-01-01: the four were shown at the owner's request and the Piccadilly stays hidden.)
 
 Days with a special timetable were decided on 2026-12-29: Not known, and left out as comparison days (D81).

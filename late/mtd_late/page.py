@@ -41,7 +41,7 @@ SHARE_PNG = (Path(__file__).parent / "share.png").read_bytes()
 SHARE_IMAGE_HREF = f"{SHARE_IMAGE}?v={sha256(SHARE_PNG).hexdigest()[:12]}"
 SHARE_ALT = "Was my train really late? A trip checker that answers yes or no."
 DESCRIPTION = (
-    "Pick two stations and the time you set off. It checks the trains TfL's own "
+    "Pick a Tube line, two stations and the time you set off. It checks the trains TfL's own "
     "arrival boards showed and says whether your trip took 15 minutes or more longer "
     "than usual."
 )
@@ -216,6 +216,11 @@ def _day(moment: datetime, now: datetime) -> str:
     return text if local.year == london(now).year else f"{text} {local.year}"
 
 
+def _on_line(result: Answer) -> str:
+    """Names the line (' on the Central line'), because stations such as Bank and Stratford sit on more than one."""
+    return f" on the {result.line_name}" if result.line_name else ""
+
+
 def _whole_minutes(span: timedelta) -> int:
     return floor(span / MINUTE)
 
@@ -360,7 +365,7 @@ def _refund(outlook: RefundOutlook) -> str:
 def _answer(result: Answer, now: datetime) -> str:
     asked = (
         f'<p class="trip">You asked about {_e(result.from_station.name)} to '
-        f"{_e(result.to_station.name)} at {_asked_clock(result.asked_at)} on "
+        f"{_e(result.to_station.name)}{_e(_on_line(result))} at {_asked_clock(result.asked_at)} on "
         f"{_e(_day(result.asked_at, now))}.</p>"
     )
     lines: list[str] = []
@@ -469,7 +474,7 @@ def _share_text(result: Answer | None, now: datetime) -> str:
     if result is None or result.verdict not in ("late_15", "not_late_15"):
         return DESCRIPTION
     trip = (
-        f"{result.from_station.name} to {result.to_station.name} at "
+        f"{result.from_station.name} to {result.to_station.name}{_on_line(result)} at "
         f"{_asked_clock(result.asked_at)} on {_day(result.asked_at, now)}"
     )
     text = f"{WORDS[result.verdict]}. {trip}: {HEADINGS[result.verdict].lower()}"
@@ -497,6 +502,18 @@ def _share(result: Answer | None, now: datetime) -> str:
             '<meta name="twitter:card" content="summary_large_image">',
         )
     )
+
+
+LEAD = (
+    "Pick two stations on one line and the time you set off, in the last 28 days. "
+    "We compare how long the trip took, wait included, with how long it usually takes at that "
+    "time of day."
+)
+LEAD_WITH_LINES = (
+    "Pick a line, then two stations on it and the time you set off, in the last 28 days. "
+    "We compare how long the trip took, wait included, with how long it usually takes at that "
+    "time of day."
+)
 
 
 def render(
@@ -544,9 +561,7 @@ def render(
 <header>
 <p class="eyebrow">Tube trip checker</p>
 <h1>{TITLE}</h1>
-<p class="lead">Pick two stations on one line and the time you set off, in the last 28 days.
-We compare how long the trip took, wait included, with how long it usually takes at that
-time of day.</p>
+<p class="lead">{LEAD_WITH_LINES if len(lines) > 1 else LEAD}</p>
 </header>
 {outcome}
 {form}

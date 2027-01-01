@@ -105,6 +105,7 @@ class Answer:
     strike_day: bool = False
     day_kind: str | None = None
     data_to: date | None = None
+    data_from: date | None = None
     line_name: str = ""
     refund: RefundOutlook | None = None
 
@@ -142,11 +143,24 @@ def lines(conn: Conn, shown: Collection[str] | None = None) -> list[LineInfo]:
     return [line for line in found if shown is None or line.line_id in shown]
 
 
+def _has_loaded_day(conn: Conn, line_id: str) -> bool:
+    return (
+        conn.execute("select 1 from load_run where line_id = %s limit 1", (line_id,)).fetchone()
+        is not None
+    )
+
+
 def line_info(conn: Conn, line_id: str, shown: Collection[str] | None = None) -> LineInfo:
+    """One line's details. With `shown` given, a line answers only while listed there and
+    once its first day is loaded, the same rule as `lines`, so the page, /lines, the
+    stations and the trips agree between a line's first load and its first day."""
     row = conn.execute(
-        "select line_name, refund_minutes from line where line_id = %s", (line_id,)
+        "select line_name, refund_minutes,"
+        " exists (select 1 from load_run where load_run.line_id = line.line_id)"
+        " from line where line_id = %s",
+        (line_id,),
     ).fetchone()
-    if row is None or (shown is not None and line_id not in shown):
+    if row is None or (shown is not None and (line_id not in shown or not row[2])):
         raise Refused(404, "unknown_line", "The checker does not cover that line.")
     return LineInfo(line_id, str(row[0]), None if row[1] is None else int(row[1]))
 
@@ -434,6 +448,7 @@ def answer(
         strike_day=strike,
         day_kind=kind,
         data_to=max(days) if days else None,
+        data_from=min(days) if days else None,
         line_name=line.label,
     )
 
@@ -519,6 +534,11 @@ def message(result: Answer) -> str:
     if result.reason == "not_loaded":
         if result.data_to is None:
             return "We have not loaded any days yet, so we cannot say."
+        if result.data_from is not None and london_date(result.asked_at) < result.data_from:
+            return (
+                "We have not loaded that day yet for this line, so we cannot say. "
+                f"Its data starts on {result.data_from:%-d %B %Y}."
+            )
         return (
             f"We have not loaded that day yet, so we cannot say. "
             f"Data runs to {result.data_to:%-d %B %Y}."

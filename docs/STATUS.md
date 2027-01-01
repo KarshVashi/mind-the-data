@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-30. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67, D69, D70, D74 and D75 are open.
+Updated: 2027-01-01. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67, D69, D70, D74 and D75 are open.
 
 ## Where things stand
 
@@ -46,6 +46,7 @@ Updated: 2026-12-30. Every PR updates this page. Decisions waiting on the owner 
 | #97 | Late-trip checker page: the answer leads with Yes or No, figures and bars, colour by verdict |
 | #98 | Late-trip checker: style sheet named by its content, TfL's status text trimmed |
 | #104 | Late-trip checker: Christmas and New Year answer not known (D81 amended) |
+| #105 | Late-trip checker: six lines loaded in a smaller store, status cut by reason, refund outlook built but off (ADR-023, proposed); migration `0002_every_line` applied on 2027-01-01 |
 | #38, #39, #59, #65 | Dependency bumps |
 
 ## Open PRs
@@ -56,7 +57,7 @@ Updated: 2026-12-30. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | #89 to #93 | Draft, paused | Review desk for disruption causes; paused by the owner |
-| #105 | Open | Late-trip checker: six lines loaded in a smaller store, status cut by reason, refund outlook built but off (ADR-023, proposed); merge in the runbook's order |
+| #107 | Open | Late-trip checker: show Bakerloo, Jubilee, Northern and Victoria beside the Central (ADR-023) |
 
 ## Blockers and pending
 
@@ -74,7 +75,7 @@ Updated: 2026-12-30. Every PR updates this page. Decisions waiting on the owner 
 2. Decide on D67, D69, D70, D74, D75 and D1 (DECISIONS.md).
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
 4. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). The first load ran the same day: 38 days, 17 November to 24 December, about 147 MB. ADR-022 and D81 were accepted on 2026-12-26. The check before launch, against TfL's own incident reports, is in [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md): every Yes came during a reported incident. The refund note was checked on 26 December: TfL refunds Tube delays of 15 minutes or more within its control, claimed within 28 days, and excludes strikes, security alerts, bad weather, customer incidents and planned works. TfL's Tube delay page now redirects to its general refunds page, which the note links. Weekend questions get answers from the run on 27 December (Saturdays) and 28 December (Sundays); check one of each before announcing the page, planned for 29 December. Links to the page now carry a share preview: a 1200 by 630 picture, and for a Yes or No answer, the verdict as the description.
-5. The every-line store (#105, ADR-023) needs the runbook's order to go live: pause Render's auto-deploy, merge, run `transform-daily` by hand, deploy once `late_migrate` shows. Then decide on ADR-023 (the refund outlook stays off until then), which lines to show (Bakerloo, Jubilee, Northern and Victoria pass), and whether D74 reads "leaf fall" as weather.
+5. The every-line store (#105, ADR-023) merged on 2027-01-01. `transform-daily` applied migration `0002_every_line` at 19:42 UTC that day and loaded all six lines, 45 days each (17 November to 31 December). The new image has to be deployed on Render after the migration (Manual Deploy, then auto-deploy back on; runbook, "Moving to the every-line store"): the page cannot answer until it is, so check that `/lines` answers. Then merge #107, which shows Bakerloo, Jubilee, Northern and Victoria (you asked for them on 2027-01-01; all four are loaded). Then decide on the refund outlook part of ADR-023 (it stays off until then), and whether D74 reads "leaf fall" as weather, which bears on the Piccadilly.
 
 ## Upcoming dated checks
 
