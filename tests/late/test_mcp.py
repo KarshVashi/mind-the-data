@@ -25,6 +25,7 @@ from mtd_late.lookup import StationInfo
 from mtd_late.mcp_server import (
     DEFAULT_HOSTS,
     MAX_BODY,
+    PlainTripOut,
     TripOut,
     allowed_hosts,
     candidates,
@@ -159,7 +160,7 @@ def test_the_tools_are_three_and_read_only(app: FastAPI) -> None:
     described = tools["check_trip"].description or ""
     for words in (
         "not the same as on time",
-        "it is not a delay",
+        "do not report it as late, or as not late or on time",
         "report it as not known",
         "does not decide refunds",
     ):
@@ -221,13 +222,17 @@ def test_a_trip_that_was_not_late(app: FastAPI) -> None:
     assert "not the same as on time" in texts(result)[0]
 
 
-def test_no_train_is_not_a_delay(conn: Conn, app: FastAPI) -> None:
+def test_no_train_is_unclear_not_a_verdict_either_way(conn: Conn, app: FastAPI) -> None:
     conn.execute("delete from station_day where london_date = %s", (date(2026, 12, 10),))
     result = call(app, "check_trip", question())
     body = result.structured_content
     assert body is not None
     assert (body["verdict"], body["answered"]) == ("no_train", True)
-    assert "That is not a delay." in texts(result)[0]
+    assert (
+        "Verdict no_train: unclear. No train was seen making this trip within 90 minutes "
+        "of the time asked. Do not report it as late, or as not late or on time."
+    ) in texts(result)[0]
+    assert "not a delay" not in " ".join(texts(result))
 
 
 @pytest.mark.parametrize(
@@ -255,20 +260,49 @@ def test_not_known_is_an_answer_not_an_error(
     assert "Report it as not known." in texts(result)[0]
 
 
+def severe_delays(conn: Conn) -> None:
+    """A status run over the late trip, so that tfl_said is not empty."""
+    add_status(
+        conn,
+        at(date(2026, 12, 10), "08:00"),
+        at(date(2026, 12, 10), "10:00"),
+        "Severe Delays",
+        "A signal failure",
+        cause="signal_failure",
+    )
+
+
+@pytest.mark.parametrize("setting", ["app", "plain"])
 @pytest.mark.parametrize(
-    "asked",
+    ("asked", "ids"),
     [
-        question(),
-        question(at="2026-12-10T07:25"),
-        question(at="2026-12-21T08:25"),
-        question(at="2026-12-10T03:00"),
-        question(at="2026-12-24T18:00"),
+        (question(), None),
+        (question(at="2026-12-10T07:25"), None),
+        (question(at="2026-12-21T08:25"), None),
+        (question(at="2026-12-10T03:00"), None),
+        (question(at="2026-12-24T18:00"), None),
+        # Asked by name: /trips is asked by the ids the names resolve to.
+        (
+            question(from_station="Stratford", to_station="Oxford Circus"),
+            question(),
+        ),
     ],
 )
-def test_the_tool_answers_exactly_as_the_api_does(app: FastAPI, asked: dict[str, str]) -> None:
-    """The parity check: the structured answer is /trips' JSON plus `answered`."""
+def test_the_tool_answers_exactly_as_the_api_does(
+    request: pytest.FixtureRequest,
+    conn: Conn,
+    setting: str,
+    asked: dict[str, str],
+    ids: dict[str, str] | None,
+) -> None:
+    """The parity check, with the outlook on and as it runs live (off): the structured
+    answer is /trips' JSON plus `answered`."""
+    app: FastAPI = request.getfixturevalue(setting)
+    severe_delays(conn)
     result = call(app, "check_trip", asked)
-    expected = api(app, "/trips", as_trip(asked)).json()
+    expected = api(app, "/trips", as_trip(ids or asked)).json()
+    if asked["at"] == ASKED:
+        assert expected["tfl_said"]
     assert result.structured_content == {
         **expected,
         "answered": expected["verdict"] != "not_known",
@@ -277,11 +311,32 @@ def test_the_tool_answers_exactly_as_the_api_does(app: FastAPI, asked: dict[str,
 
 def test_the_output_schema_has_every_key_the_api_gives(app: FastAPI, reader_conninfo: str) -> None:
     plain = create_app(reader_conninfo, now=lambda: NOW, outlook=False)
-    schema_keys = set(get_type_hints(TripOut))
     with_outlook = set(api(app, "/trips", as_trip(question())).json())
-    assert schema_keys == with_outlook | {"answered"}
+    assert set(get_type_hints(TripOut)) == with_outlook | {"answered"}
     without = set(api(plain, "/trips", as_trip(question())).json())
-    assert schema_keys - without == {"refund", "answered"}
+    assert set(get_type_hints(PlainTripOut)) == without | {"answered"}
+
+
+def output_schema(app: FastAPI, tool: str) -> dict[str, Any]:
+    async def run() -> list[Any]:
+        async with Client(app.state.mcp.server) as client:
+            return (await client.list_tools()).tools
+
+    found: dict[str, Any] | None = {t.name: t for t in asyncio.run(run())}[tool].output_schema
+    assert found is not None
+    return found
+
+
+def test_with_the_outlook_off_the_schema_names_no_cause_or_refund(plain: FastAPI) -> None:
+    schema = json.dumps(output_schema(plain, "check_trip"))
+    for word in ("refund", "cause", "likely", "outlook"):
+        assert word not in schema
+
+
+def test_with_the_outlook_on_the_schema_names_the_refund_outlook(app: FastAPI) -> None:
+    schema = output_schema(app, "check_trip")
+    assert {"refund", "tfl_said"} <= set(schema["properties"])
+    assert "likely" in json.dumps(schema)
 
 
 def test_no_answer_says_a_refund_is_owed(app: FastAPI) -> None:
@@ -420,14 +475,7 @@ def test_a_loaded_line_not_yet_shown_is_refused_as_the_api_refuses_it(
 
 
 def test_with_the_outlook_off_there_is_no_cause_or_refund(conn: Conn, plain: FastAPI) -> None:
-    add_status(
-        conn,
-        at(date(2026, 12, 10), "08:00"),
-        at(date(2026, 12, 10), "10:00"),
-        "Severe Delays",
-        "A signal failure",
-        cause="signal_failure",
-    )
+    severe_delays(conn)
     body = call(plain, "check_trip", question()).structured_content
     assert body is not None
     assert body["verdict"] == "late_15"

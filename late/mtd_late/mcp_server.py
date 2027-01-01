@@ -17,7 +17,7 @@ import os
 import re
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from typing import Annotated, Any, NotRequired, TypedDict
+from typing import Annotated, Any, TypedDict
 
 from fastapi import FastAPI
 from mcp.server.mcpserver import Context, MCPServer
@@ -93,8 +93,8 @@ CHECK_TRIP = (
     "candidates: ask again with an id.\n"
     "Verdicts: late_15 means the trip took 15 or more minutes longer than usual. "
     "not_late_15 means it was not 15 or more minutes over usual; that is not the same as "
-    "on time. no_train means no train was seen making the trip within 90 minutes of the "
-    "time asked; it is not a delay. not_known means the checker cannot say and `reason` "
+    "on time. no_train means unclear: no train was seen making the trip within 90 minutes of "
+    "the time asked; do not report it as late, or as not late or on time. not_known means the checker cannot say and `reason` "
     "says why (not_loaded, special_timetable, outside_service_hours, collection_gap, "
     "too_few_days): report it as not known, with that reason, never as late or not late. "
     "`answered` is false exactly when the verdict is not_known.\n"
@@ -148,6 +148,20 @@ class StationName(TypedDict):
     name: str
 
 
+# Two shapes for an answer, as answer_json gives two: while the refund outlook is
+# off (ADR-023 not yet accepted) the schema names neither `cause` nor `refund`, so
+# tools/list says no more about refunds than /trips does.
+PlainSaidOut = TypedDict(
+    "PlainSaidOut",
+    {
+        "from": str | None,
+        "to": str | None,
+        "status": str | None,
+        "reason": str | None,
+        "planned": bool | None,
+    },
+)
+
 SaidOut = TypedDict(
     "SaidOut",
     {
@@ -155,8 +169,7 @@ SaidOut = TypedDict(
         "to": str | None,
         "status": str | None,
         "reason": str | None,
-        # Only while the refund outlook is shown (web.answer_json).
-        "cause": NotRequired[str | None],
+        "cause": str | None,
         "planned": bool | None,
     },
 )
@@ -167,6 +180,31 @@ class RefundOut(TypedDict):
     because: str
     refund_minutes: int | None
 
+
+PlainTripOut = TypedDict(
+    "PlainTripOut",
+    {
+        "line": str,
+        "line_name": str,
+        "from": StationName,
+        "to": StationName,
+        "asked_at": str | None,
+        "asked_at_london": str,
+        "verdict": Verdict,
+        "reason": Reason | None,
+        "message": str,
+        "took_minutes": float | None,
+        "usual_minutes": float | None,
+        "compared_days": int,
+        "late_minutes": int | None,
+        "arrived_at": str | None,
+        "tfl_said": list[PlainSaidOut],
+        "status_not_recorded": bool,
+        "strike_day": bool,
+        "data_to": str | None,
+        "answered": bool,
+    },
+)
 
 TripOut = TypedDict(
     "TripOut",
@@ -189,8 +227,7 @@ TripOut = TypedDict(
         "status_not_recorded": bool,
         "strike_day": bool,
         "data_to": str | None,
-        # Only while the refund outlook is shown (web.answer_json).
-        "refund": NotRequired[RefundOut | None],
+        "refund": RefundOut | None,
         "answered": bool,
     },
 )
@@ -319,8 +356,8 @@ MEANING: dict[str, str] = {
         "That is not the same as on time."
     ),
     "no_train": (
-        "Verdict no_train: no train was seen making this trip within 90 minutes of the "
-        "time asked. That is not a delay."
+        "Verdict no_train: unclear. No train was seen making this trip within 90 minutes "
+        "of the time asked. Do not report it as late, or as not late or on time."
     ),
     "not_known": "Verdict not_known: the checker cannot say. Report it as not known.",
 }
@@ -328,11 +365,12 @@ MEANING: dict[str, str] = {
 
 def trip_summary(result: Answer, body: Mapping[str, object]) -> str:
     """The text content of an answer: the checker's plain message first."""
+    local = london(result.asked_at)
     lines = [
         str(body["message"]),
         (
             f"{result.line_name}, {result.from_station.name} to {result.to_station.name}, "
-            f"at {london(result.asked_at):%H:%M %Z on %-d %B %Y}."
+            f"at {local:%H:%M %Z} on {local.day} {local:%B %Y}."
         ),
         MEANING[result.verdict],
     ]
@@ -407,9 +445,6 @@ def build_server(checker: Checker) -> MCPServer[Any]:
 
         return _guarded("find_stations", call)
 
-    @server.tool(
-        name="check_trip", title="Check a trip", description=CHECK_TRIP, annotations=READ_ONLY
-    )
     def check_trip(
         line: LineId,
         from_station: StationRef,
@@ -423,7 +458,7 @@ def build_server(checker: Checker) -> MCPServer[Any]:
             ),
         ],
         ctx: Context | None = None,
-    ) -> Annotated[CallToolResult, TripOut]:
+    ) -> CallToolResult:
         def call() -> CallToolResult:
             result = checker.trip(line, from_station, to_station, at, resolve=resolve)
             _note_verdict(ctx, result.verdict)
@@ -431,6 +466,13 @@ def build_server(checker: Checker) -> MCPServer[Any]:
             return _result(trip_summary(result, body), body)
 
         return _guarded("check_trip", call)
+
+    # The output schema is read from the return type, so it is chosen here.
+    shape = TripOut if checker.outlook else PlainTripOut
+    check_trip.__annotations__["return"] = Annotated[CallToolResult, shape]
+    server.tool(
+        name="check_trip", title="Check a trip", description=CHECK_TRIP, annotations=READ_ONLY
+    )(check_trip)
 
     return server
 
@@ -444,6 +486,9 @@ class Endpoint:
         # the request log says enough, and the service keeps no question in its logs.
         logging.getLogger("mcp").setLevel(logging.ERROR)
         self.server = build_server(checker)
+        # The Starlette app this returns is not mounted (only /mcp's route is): the call
+        # is made for the session manager it creates with these transport settings.
+        # session_manager below raises if a later SDK stops creating it here.
         self.server.streamable_http_app(
             streamable_http_path=PATH,
             stateless_http=True,
