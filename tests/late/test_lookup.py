@@ -653,10 +653,157 @@ def test_planned_and_unplanned_runs_are_said_apart(conn: Conn) -> None:
     assert [s.is_planned for s in ask(conn).tfl_said] == [True, False]
 
 
-def test_the_arrivals_query_keeps_its_steps_apart() -> None:
-    # Inlined, Postgres 18 scanned every pass at the first station on real data and
-    # took 14 s; the test store is too small to show it, so the shape is pinned.
-    from mtd_late.lookup import ARRIVALS_SQL
+# ---- the refund outlook, for a trip 15 minutes or more longer than usual --------------
 
-    assert "candidates as materialized (" in ARRIVALS_SQL
-    assert "arrivals as materialized (" in ARRIVALS_SQL
+
+def slow_morning(clock: time) -> timedelta:
+    """The asked day's trains between 08:00 and 09:00 take 45 minutes, not 20."""
+    return 45 * MINUTES if time(8, 0) <= clock <= time(9, 0) else 20 * MINUTES
+
+
+def test_a_signal_failure_makes_a_refund_likely(conn: Conn) -> None:
+    december(conn, run=slow_morning)
+    add_status(
+        conn,
+        at(ASKED_DAY, "08:10"),
+        at(ASKED_DAY, "09:30"),
+        "Severe Delays",
+        "Central Line: Severe delays while we fix a signal failure at Queensway.",
+        cause="Signal failures",
+    )
+    result = ask(conn)
+    assert (result.verdict, result.late_minutes) == ("late_15", 25)
+    assert result.refund is not None
+    assert result.refund.outlook == "likely"
+    assert "signal failures" in result.refund.because
+    assert result.refund.refund_minutes == 15
+
+
+def test_a_customer_taken_ill_makes_a_refund_unlikely(conn: Conn) -> None:
+    december(conn, run=slow_morning)
+    add_status(
+        conn,
+        at(ASKED_DAY, "08:10"),
+        at(ASKED_DAY, "09:30"),
+        "Minor Delays",
+        "Central Line: Minor delays due to a customer taken ill at Bank.",
+        cause="Customer incidents and illness",
+    )
+    refund = ask(conn).refund
+    assert refund is not None and refund.outlook == "unlikely"
+
+
+def test_a_good_service_status_gives_nothing_to_go_on(conn: Conn) -> None:
+    december(conn, run=slow_morning)
+    add_status(conn, at(ASKED_DAY, "05:00"), at(ASKED_DAY, "23:00"))
+    refund = ask(conn).refund
+    assert refund is not None and refund.outlook == "unclear"
+    assert "no problem" in refund.because
+
+
+def test_a_line_with_a_30_minute_rule_says_so(conn: Conn) -> None:
+    december(conn, run=slow_morning)
+    conn.execute("update line set line_name = 'Elizabeth line', refund_minutes = 30")
+    add_status(
+        conn,
+        at(ASKED_DAY, "08:10"),
+        at(ASKED_DAY, "09:30"),
+        "Severe Delays",
+        "Severe delays while we fix a signal failure.",
+        cause="Signal failures",
+    )
+    result = ask(conn)
+    assert result.line_name == "Elizabeth line"
+    assert result.refund is not None
+    assert result.refund.outlook == "unlikely"
+    assert result.refund.because == (
+        "On the Elizabeth line, TfL refunds only delays of 30 minutes or more."
+    )
+
+
+def test_a_trip_within_fifteen_minutes_has_no_refund_outlook(conn: Conn) -> None:
+    december(conn)
+    result = ask(conn)
+    assert result.verdict == "not_late_15"
+    assert result.refund is None
+
+
+def test_the_line_is_named_for_sentences(conn: Conn) -> None:
+    december(conn)
+    assert ask(conn).line_name == "Central line"
+
+
+def test_a_line_without_a_row_is_unknown(conn: Conn) -> None:
+    december(conn)
+    conn.execute("delete from line")
+    with pytest.raises(Refused) as refused:
+        ask(conn)
+    assert refused.value.code == "unknown_line"
+
+
+# ---- past London midnight, the session's time zone, and lines not shown ----------------
+
+
+def test_a_trip_that_arrives_after_midnight_reads_the_next_days_trains(conn: Conn) -> None:
+    # Trains every 10 minutes until 23:50 take 20 minutes, so asking at 23:45 means the
+    # 23:50, arriving at 00:10 on the next London day: took 25. On Mondays to Thursdays
+    # the next day is a loaded weekday too, so they compare; Fridays do not (Saturday is
+    # not loaded). Without the next day's rows there would be no arrival: "no train".
+    seed_line(conn)
+    for day in DECEMBER_WEEKDAYS:
+        regular_day(conn, day, last="23:50")
+    mark_days(conn, DECEMBER_WEEKDAYS)
+    result = ask(conn, clock="23:45")
+    assert result.arrived_at == at(date(2026, 12, 11), "00:10")
+    assert result.took == 25 * MINUTES
+    assert (result.verdict, result.usual) == ("not_late_15", 25 * MINUTES)
+    # The Mondays to Thursdays of 1 to 17 December other than the asked day:
+    # 1, 2, 3, 7, 8, 9, 14, 15, 16 and 17.
+    assert result.compared_days == 10
+
+
+def test_passes_are_placed_right_whatever_the_sessions_time_zone(conn: Conn) -> None:
+    # 25 October 2026: London's clocks go back at 02:00 BST. Ten hours after London
+    # midnight (23:00 UTC on the 24th) is 09:00 UTC, not 10:00.
+    from mtd_late.londontime import day_bounds
+    from mtd_late.lookup import sightings
+
+    day = date(2026, 10, 25)
+    start, _ = day_bounds(day)
+    conn.execute(
+        "insert into station_day (line_id, direction, station_id, london_date, day_start,"
+        " seconds, vehicles) values (%s, 'inbound', %s, %s, %s, array[36000], array['1'])",
+        (LINE, STD, day, start),
+    )
+    conn.execute("set timezone = 'Europe/London'")
+    try:
+        seen = sightings(conn, LINE, ["inbound"], [STD], [day])
+    finally:
+        conn.execute("set timezone = 'UTC'")
+    assert seen[("inbound", STD)] == [(datetime(2026, 10, 25, 9, 0, tzinfo=UTC), "1")]
+
+
+def test_a_line_not_shown_is_unknown(conn: Conn) -> None:
+    december(conn)
+    with pytest.raises(Refused) as refused:
+        answer(conn, LINE, STD, OXC, at(ASKED_DAY, "08:25"), now=NOW, shown={"jubilee"})
+    assert refused.value.code == "unknown_line"
+    assert answer(conn, LINE, STD, OXC, at(ASKED_DAY, "08:25"), now=NOW, shown={LINE})
+
+
+def test_lines_lists_only_lines_with_a_day_loaded_and_shown(conn: Conn) -> None:
+    from mtd_late.lookup import lines
+
+    december(conn)
+    conn.execute(
+        "insert into line values ('jubilee', 'Jubilee', 'tube', 15);"
+        " insert into station values ('jubilee', 'J1', 'Bond Street', false, 1)"
+    )
+    assert [line.line_id for line in lines(conn)] == [LINE]
+    conn.execute(
+        "insert into load_run (line_id, london_date, day_kind, is_strike, passes,"
+        " status_intervals, poll_gaps, source_commit)"
+        " values ('jubilee', '2026-12-10', 'weekday', false, 0, 0, 0, 'test')"
+    )
+    assert [line.line_id for line in lines(conn)] == [LINE, "jubilee"]
+    assert [line.line_id for line in lines(conn, {"jubilee"})] == ["jubilee"]

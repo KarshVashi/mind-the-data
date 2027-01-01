@@ -7,10 +7,10 @@ TestClient (which warns, and warnings fail the tests here).
 import asyncio
 import hashlib
 import json
-import re
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from html import unescape
 
 import httpx
 import psycopg
@@ -18,27 +18,34 @@ import pytest
 from fastapi import FastAPI
 
 from mtd_late import page
+from mtd_late.causes import SHOW_REFUND_OUTLOOK
 from mtd_late.lookup import Answer, StationInfo, decide
-from mtd_late.web import BRIEF, NO_STORE, SETTLED, UNAVAILABLE, Database, Unavailable, create_app
+from mtd_late.web import (
+    BRIEF,
+    NO_STORE,
+    SETTLED,
+    UNAVAILABLE,
+    Database,
+    Unavailable,
+    create_app,
+    refund_outlook_shown,
+)
 
 from .helpers import (
     DECEMBER_WEEKDAYS,
     LINE,
     NOW,
+    OWED,
     OXC,
     STD,
     Conn,
+    at,
     mark_days,
     regular_day,
     seed_line,
 )
 
 ASKED = "2026-12-10T08:25"
-# Words that would tell someone a refund is owed. Only TfL decides.
-OWED = re.compile(
-    r"\b(owed|entitled|eligible|guaranteed|you will get|you'll get|you can claim|claim your)\b",
-    re.IGNORECASE,
-)
 
 
 def get(app: FastAPI, path: str, params: dict[str, str] | None = None) -> httpx.Response:
@@ -64,7 +71,8 @@ def app(conn: Conn, reader_conninfo: str) -> FastAPI:
         else:
             regular_day(conn, day)
     mark_days(conn, DECEMBER_WEEKDAYS)
-    return create_app(reader_conninfo, now=lambda: NOW)
+    # Most tests here cover the refund outlook; the live default, off, has its own below.
+    return create_app(reader_conninfo, now=lambda: NOW, outlook=True)
 
 
 def down() -> FastAPI:
@@ -146,7 +154,7 @@ def test_a_trip_that_was_not_late(app: FastAPI) -> None:
 
 
 def test_no_train(conn: Conn, app: FastAPI) -> None:
-    conn.execute("delete from pass where london_date = %s", (date(2026, 12, 10),))
+    conn.execute("delete from station_day where london_date = %s", (date(2026, 12, 10),))
     body = get(app, "/trips", trip()).json()
     assert body["verdict"] == "no_train"
     assert body["took_minutes"] is None
@@ -238,7 +246,10 @@ def test_a_late_answer_on_the_page_points_to_tfl(app: FastAPI) -> None:
     html = response.text
     assert "Longer than usual by 15 minutes or more" in html
     assert "about 20 minutes longer than usual" in html
-    assert page.REFUND_NOTE in html
+    assert "Refund from TfL?" in html
+    # No status recorded in this store, so there is no reason to read.
+    assert "Hard to say" in html
+    assert page.REFUND_HOW in html
     assert f'href="{page.REFUNDS_URL}"' in html
     assert response.headers["cache-control"] == SETTLED["Cache-Control"]
 
@@ -246,13 +257,25 @@ def test_a_late_answer_on_the_page_points_to_tfl(app: FastAPI) -> None:
 def test_only_a_late_answer_mentions_refunds(conn: Conn, app: FastAPI) -> None:
     assert "refund" not in get(app, "/", trip(at="2026-12-10T07:25")).text.lower()
     assert "refund" not in get(app, "/", trip(at="2026-12-21T08:25")).text.lower()
-    conn.execute("delete from pass where london_date = %s", (date(2026, 12, 10),))
+    conn.execute("delete from station_day where london_date = %s", (date(2026, 12, 10),))
     assert "refund" not in get(app, "/", trip()).text.lower()
 
 
 def test_a_strike_day_says_strikes_are_not_refunded(conn: Conn, app: FastAPI) -> None:
     conn.execute("update load_run set is_strike = true where london_date = '2026-12-10'")
     html = get(app, "/", trip()).text
+    said = unescape(html)
+    assert (
+        "A strike was called for this day, and TfL doesn't refund delays caused by strikes." in said
+    )
+    assert "Unlikely" in html
+    # The refund block says it once; the page's own strike note is for answers without one.
+    assert html.count("strike was called") == 1
+
+
+def test_a_strike_day_without_a_late_trip_keeps_the_page_note(conn: Conn, app: FastAPI) -> None:
+    conn.execute("update load_run set is_strike = true where london_date = '2026-12-10'")
+    html = get(app, "/", trip(at="2026-12-10T07:25")).text
     assert "A strike was called for this day. TfL does not refund delays caused by strikes." in html
 
 
@@ -605,3 +628,205 @@ def test_a_repeated_hour_reading_names_its_zone(conn: Conn, app: FastAPI) -> Non
     assert "at 01:30 British Summer Time on Sunday 25 October" in page.render(
         now=NOW, result=result
     )
+
+
+# ---- every line ------------------------------------------------------------------
+
+
+def add_second_line(conn: Conn) -> None:
+    conn.execute(
+        "insert into line (line_id, line_name, mode_name, refund_minutes)"
+        " values ('hammersmith-city', 'Hammersmith & City', 'tube', 15)"
+    )
+    conn.execute(
+        "insert into station (line_id, station_id, station_name, is_terminus, line_order)"
+        " values ('hammersmith-city', 'HSC1', 'Aldgate East', false, 1),"
+        " ('hammersmith-city', 'HSC2', 'Whitechapel', false, 2)"
+    )
+    conn.execute(
+        "insert into load_run (line_id, london_date, day_kind, is_strike, passes,"
+        " status_intervals, poll_gaps, source_commit)"
+        " values ('hammersmith-city', '2026-12-10', 'weekday', false, 0, 0, 0, 'test')"
+    )
+
+
+BOTH = frozenset({"central", "hammersmith-city"})
+
+
+def both_lines(conn: Conn, reader_conninfo: str) -> FastAPI:
+    """The app with a second line loaded and shown. Central comes from the app fixture."""
+    add_second_line(conn)
+    return create_app(reader_conninfo, now=lambda: NOW, shown=BOTH)
+
+
+def test_lines_are_listed_by_name(conn: Conn, app: FastAPI, reader_conninfo: str) -> None:
+    response = get(both_lines(conn, reader_conninfo), "/lines")
+    assert response.status_code == 200
+    assert response.json() == {
+        "lines": [
+            {"id": "central", "name": "Central", "label": "Central line", "refund_minutes": 15},
+            {
+                "id": "hammersmith-city",
+                "name": "Hammersmith & City",
+                "label": "Hammersmith & City line",
+                "refund_minutes": 15,
+            },
+        ]
+    }
+
+
+def test_a_loaded_line_not_yet_shown_stays_hidden(conn: Conn, app: FastAPI) -> None:
+    add_second_line(conn)
+    assert [line["id"] for line in get(app, "/lines").json()["lines"]] == ["central"]
+    assert get(app, "/lines/hammersmith-city/stations").status_code == 404
+    trip_there = {"line": "hammersmith-city", "from": "HSC1", "to": "HSC2", "at": ASKED}
+    assert get(app, "/trips", trip_there).json()["detail"]["code"] == "unknown_line"
+    assert "Hammersmith" not in get(app, "/").text
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, {"central"}),
+        ("", {"central"}),
+        ("central, jubilee ,", {"central", "jubilee"}),
+    ],
+)
+def test_the_shown_lines_come_from_the_environment(value: str | None, expected: set[str]) -> None:
+    from mtd_late.web import shown_lines
+
+    assert shown_lines({} if value is None else {"LATE_SHOWN_LINES": value}) == expected
+
+
+def test_with_one_line_the_form_has_no_line_picker(app: FastAPI) -> None:
+    html = get(app, "/").text
+    assert "Show stations" not in html
+    assert '<option value="central" selected>Central</option>' in html
+
+
+def test_with_two_lines_the_line_is_picked_first(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    html = get(both_lines(conn, reader_conninfo), "/", {"line": "hammersmith-city"}).text
+    assert "Show stations" in html
+    assert '<option value="hammersmith-city" selected>Hammersmith &amp; City</option>' in html
+    # The trip form carries the line its stations were drawn for.
+    assert '<input type="hidden" name="line" value="hammersmith-city">' in html
+    assert "Stations on the Hammersmith &amp; City line." in html
+    assert "Aldgate East" in html and "Oxford Circus" not in html
+
+
+def test_the_page_opens_on_the_central_line_not_the_first_by_name(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    conn.execute(
+        "insert into line (line_id, line_name, mode_name, refund_minutes)"
+        " values ('bakerloo', 'Bakerloo', 'tube', 15)"
+    )
+    conn.execute(
+        "insert into station (line_id, station_id, station_name, is_terminus, line_order)"
+        " values ('bakerloo', 'BAK1', 'Kenton', false, 1), ('bakerloo', 'BAK2', 'Baker Street', false, 2)"
+    )
+    conn.execute(
+        "insert into load_run (line_id, london_date, day_kind, is_strike, passes,"
+        " status_intervals, poll_gaps, source_commit)"
+        " values ('bakerloo', '2026-12-10', 'weekday', false, 0, 0, 0, 'test')"
+    )
+    both = create_app(reader_conninfo, now=lambda: NOW, shown={"central", "bakerloo"})
+    html = get(both, "/").text
+    assert '<option value="central" selected>Central</option>' in html
+    assert '<input type="hidden" name="line" value="central">' in html
+
+
+def test_an_unknown_line_on_the_page_falls_back_to_the_first(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    html = get(both_lines(conn, reader_conninfo), "/", {"line": "nowhere"}).text
+    assert '<input type="hidden" name="line" value="central">' in html
+
+
+def test_the_api_gives_the_cause_and_the_refund_outlook(conn: Conn, app: FastAPI) -> None:
+    conn.execute(
+        "insert into status (line_id, starts_at, ends_at, is_missing, severity_description,"
+        " reason, is_planned, cause) values (%s, %s, %s, false, 'Severe Delays',"
+        " 'Severe delays while we fix a signal failure.', false, 'Signal failures')",
+        (LINE, at(date(2026, 12, 10), "08:00"), at(date(2026, 12, 10), "10:00")),
+    )
+    body = get(app, "/trips", trip()).json()
+    assert body["verdict"] == "late_15"
+    assert body["line_name"] == "Central line"
+    assert body["tfl_said"][0]["cause"] == "Signal failures"
+    assert body["refund"]["outlook"] == "likely"
+    assert body["refund"]["refund_minutes"] == 15
+    html = get(app, "/", trip()).text
+    assert '<div class="refund likely">' in html
+    assert '<p class="outlook">Likely</p>' in html
+
+
+@pytest.mark.parametrize(
+    ("cause", "outlook"),
+    [
+        ("Signal failures", "likely"),
+        ("Customer incidents and illness", "unlikely"),
+        ("Train cancellations", "unclear"),
+    ],
+)
+def test_no_refund_outlook_on_the_page_says_a_refund_is_owed(
+    conn: Conn, app: FastAPI, cause: str, outlook: str
+) -> None:
+    conn.execute(
+        "insert into status (line_id, starts_at, ends_at, is_missing, severity_description,"
+        " reason, is_planned, cause) values (%s, %s, %s, false, 'Severe Delays', 'Delays.',"
+        " false, %s)",
+        (LINE, at(date(2026, 12, 10), "08:00"), at(date(2026, 12, 10), "10:00"), cause),
+    )
+    for path in ("/", "/trips"):
+        text = get(app, path, trip()).text
+        assert OWED.search(text) is None, OWED.search(text)
+    assert get(app, "/trips", trip()).json()["refund"]["outlook"] == outlook
+
+
+def test_a_trip_within_fifteen_minutes_has_no_refund_in_the_api(app: FastAPI) -> None:
+    assert get(app, "/trips", trip(at="2026-12-10T07:25")).json()["refund"] is None
+
+
+# ---- the outlook switched off, as it is until ADR-023 is accepted -----------------------
+
+
+def test_the_outlook_is_off_unless_switched_on() -> None:
+    assert SHOW_REFUND_OUTLOOK is False
+    assert refund_outlook_shown({}) is False
+    assert refund_outlook_shown({"LATE_REFUND_OUTLOOK": "1"}) is True
+    assert refund_outlook_shown({"LATE_REFUND_OUTLOOK": " TRUE "}) is True
+    assert refund_outlook_shown({"LATE_REFUND_OUTLOOK": "0"}) is False
+
+
+def test_with_the_outlook_off_a_late_answer_keeps_d81s_refund_note(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    conn.execute(
+        "insert into status (line_id, starts_at, ends_at, is_missing, severity_description,"
+        " reason, is_planned, cause) values (%s, %s, %s, false, 'Severe Delays',"
+        " 'Severe delays while we fix a signal failure.', false, 'Signal failures')",
+        (LINE, at(date(2026, 12, 10), "08:00"), at(date(2026, 12, 10), "10:00")),
+    )
+    plain = create_app(reader_conninfo, now=lambda: NOW)
+    body = get(plain, "/trips", trip()).json()
+    assert body["verdict"] == "late_15"
+    assert "refund" not in body
+    assert body["tfl_said"][0]["reason"] == "Severe delays while we fix a signal failure."
+    assert "cause" not in body["tfl_said"][0]
+    html = get(plain, "/", trip()).text
+    assert page.REFUND_NOTE in html
+    assert f'href="{page.REFUNDS_URL}"' in html
+    assert "Refund from TfL?" not in html
+    assert 'class="refund' not in html
+
+
+def test_with_the_outlook_off_a_strike_day_keeps_both_notes(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    conn.execute("update load_run set is_strike = true where london_date = '2026-12-10'")
+    html = get(create_app(reader_conninfo, now=lambda: NOW), "/", trip()).text
+    assert "A strike was called for this day. TfL does not refund delays caused by strikes." in html
+    assert page.REFUND_NOTE in html

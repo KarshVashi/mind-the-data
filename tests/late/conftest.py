@@ -12,7 +12,16 @@ from mtd_pg.migrate import connect, create_database
 
 TEST_DATABASE = "late_test"
 READER = "late_web_reader"
-TABLES = ("station", "route_stop", "service_hours", "pass", "status", "poll_gap", "load_run")
+TABLES = (
+    "line",
+    "station",
+    "route_stop",
+    "service_hours",
+    "station_day",
+    "status",
+    "poll_gap",
+    "load_run",
+)
 
 
 @pytest.fixture(scope="session")

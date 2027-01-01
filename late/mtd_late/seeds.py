@@ -19,11 +19,20 @@ def _rows(name: str, seeds: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
-def line_mode(line_id: str, seeds: Path = SEEDS) -> str:
+def line_row(line_id: str, seeds: Path = SEEDS) -> dict[str, str]:
     for row in _rows("lines.csv", seeds):
         if row["line_id"] == line_id:
-            return row["mode_name"]
+            return row
     raise KeyError(f"{line_id} is not in lines.csv")
+
+
+def line_mode(line_id: str, seeds: Path = SEEDS) -> str:
+    return line_row(line_id, seeds)["mode_name"]
+
+
+def cause_patterns(seeds: Path = SEEDS) -> list[dict[str, str]]:
+    """D74's rows (cause, pattern, priority), as int_status_causes reads them."""
+    return _rows("disruption_cause_patterns.csv", seeds)
 
 
 def service_hours(line_id: str, seeds: Path = SEEDS) -> dict[str, tuple[int, int]]:

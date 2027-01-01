@@ -169,20 +169,68 @@ where
 
 
 def status_sql(line_id: str, day: date) -> str:
+    """Every status run that overlaps the day, split where TfL's reason changes.
+
+    int_status_intervals keeps only a run's first reason, and TfL often changes
+    the reason within one status. The refund outlook reads every reason given
+    during a trip, so each run is cut into pieces of one reason, from the
+    minutes of int_line_minute_status. The runs come whole from
+    int_status_intervals, so a piece starts at the same minute whichever day's
+    load reads it, and the store keeps it once under that start.
+    """
     start, end = day_bounds(day)
+    line = check_line_id(line_id)
     return f"""
+with runs as (
+    select
+        interval_start_utc,
+        interval_end_utc,
+        is_missing,
+        status_severity_description,
+        is_planned
+    from int_status_intervals
+    where
+        line_id = '{line}'
+        and interval_start_utc < {_ts(end)}
+        and interval_end_utc > {_ts(start)}
+),
+
+run_minutes as (
+    select
+        runs.interval_start_utc as run_start,
+        minutes.minute_utc,
+        minutes.reason
+    from runs
+    inner join int_line_minute_status as minutes
+        on
+            minutes.line_id = '{line}'
+            and minutes.minute_utc >= runs.interval_start_utc
+            and minutes.minute_utc < runs.interval_end_utc
+),
+
+pieces as (
+    select
+        run_start,
+        minute_utc,
+        reason,
+        row_number() over (partition by run_start order by minute_utc)
+        - row_number() over (partition by run_start, reason order by minute_utc) as piece
+    from run_minutes
+)
+
 select
-    interval_start_utc,
-    interval_end_utc,
-    is_missing,
-    status_severity_description,
-    reason,
-    is_planned
-from int_status_intervals
-where
-    line_id = '{check_line_id(line_id)}'
-    and interval_start_utc < {_ts(end)}
-    and interval_end_utc > {_ts(start)}
+    min(pieces.minute_utc) as interval_start_utc,
+    date_add('minute', 1, max(pieces.minute_utc)) as interval_end_utc,
+    arbitrary(runs.is_missing) as is_missing,
+    arbitrary(runs.status_severity_description) as status_severity_description,
+    arbitrary(pieces.reason) as reason,
+    arbitrary(runs.is_planned) as is_planned
+from pieces
+inner join runs on pieces.run_start = runs.interval_start_utc
+group by pieces.run_start, pieces.reason, pieces.piece
+having
+    min(pieces.minute_utc) < {_ts(end)}
+    and date_add('minute', 1, max(pieces.minute_utc)) > {_ts(start)}
 """
 
 

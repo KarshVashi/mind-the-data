@@ -4,7 +4,8 @@ Server-rendered, with no script, no cookies, no inline styles and nothing
 fetched from elsewhere, so the content security policy can stay strict. Every
 field has a label. The verdict sets the page's colour, but is always said in a
 word as well, never by colour alone. It never says a refund is owed: only TfL
-decides.
+decides, so a long trip gets an outlook read from the reason TfL gave, said as
+this checker's reading.
 """
 
 from collections.abc import Sequence
@@ -16,8 +17,17 @@ from math import floor
 from pathlib import Path
 from urllib.parse import urlencode
 
+from mtd_late.causes import RefundOutlook
 from mtd_late.londontime import london, readings
-from mtd_late.lookup import ASK_BACK, KIND_PLURAL, MINUTE, Answer, StationInfo, message
+from mtd_late.lookup import (
+    ASK_BACK,
+    KIND_PLURAL,
+    MINUTE,
+    Answer,
+    LineInfo,
+    StationInfo,
+    message,
+)
 
 TITLE = "Was my train really late?"
 NOTHING_LOADED = "No days are loaded yet, so there are no stations to pick. Check back later."
@@ -38,10 +48,19 @@ DESCRIPTION = (
 METHOD_URL = (
     "https://github.com/KarshVashi/mind-the-data/blob/main/docs/methodology.md#late-trip-checker"
 )
+# D81's refund note, for a late answer while the refund outlook is off (ADR-023).
 REFUND_NOTE = (
     "TfL may refund a Tube trip delayed by 15 minutes or more. It does not refund "
     "delays it says were outside its control, such as security alerts, customer "
     "incidents and bad weather, or planned works and strikes. Only TfL can decide."
+)
+REFUND_WORDS = {"likely": "Likely", "unlikely": "Unlikely", "unclear": "Hard to say"}
+REFUND_HOW = (
+    "This is our reading of the reason TfL gave at the time, not TfL&#8217;s decision: "
+    "TfL checks its own records and refunds only delays within its control, never "
+    "planned works or strikes. To claim, sign in to your TfL account, open your journey "
+    "history, pick this journey and ask for a delay refund, within 28 days. Some "
+    "refunds are paid without a claim after about 48 hours."
 )
 # "Usual" is the middle of trips seen on other days, not a timetable, so the
 # headings say "longer than usual" rather than "late".
@@ -123,6 +142,16 @@ button:hover { filter: brightness(1.08); }
 .problem { border-left: 0.375rem solid var(--accent); }
 .problem h2 { color: var(--accent); }
 .small { font-size: 0.875rem; color: var(--muted); }
+.refund { border-top: 1px solid var(--edge); margin-top: 1.25rem; padding-top: 1rem; }
+.refund h3 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+.refund .outlook { margin: 0.15rem 0 0.4rem; font-size: 1.5rem; font-weight: 800; }
+.refund.likely .outlook { color: var(--ok); }
+.refund.unlikely .outlook { color: var(--muted); }
+.refund.unclear .outlook { color: var(--unclear); }
+.lines { display: grid; grid-template-columns: 1fr auto; gap: 0 0.75rem; align-items: end;
+  margin: 0 0 1rem; }
+.lines .field { margin: 0; }
+button.quiet { background: var(--tint); color: var(--ink); border: 1px solid var(--edge); }
 a { color: var(--accent); }
 footer { margin-top: 2rem; font-size: 0.875rem; color: var(--muted); }
 footer p { margin: 0.35rem 0; }
@@ -212,7 +241,7 @@ def _options(stations: Sequence[StationInfo], chosen: str | None) -> str:
 
 
 def _form(
-    lines: Sequence[str],
+    lines: Sequence[LineInfo],
     line_id: str | None,
     stations: Sequence[StationInfo],
     from_id: str | None,
@@ -226,9 +255,36 @@ def _form(
     # is not the same wall-clock time 28 days ago.
     earliest = london(now - ASK_BACK)
     line_options = "\n".join(
-        f'<option value="{_e(line)}"{" selected" if line == line_id else ""}>'
-        f"{_e(line.title())}</option>"
+        f'<option value="{_e(line.line_id)}"{" selected" if line.line_id == line_id else ""}>'
+        f"{_e(line.name)}</option>"
         for line in lines
+    )
+    chosen = next((line for line in lines if line.line_id == line_id), None)
+    # Without script the station lists cannot follow the line, so changing line
+    # is its own small form; the trip form carries the line it was drawn for.
+    line_picker = (
+        f"""<form class="lines" method="get" action="/">
+<div class="field"><label for="line">Line</label>
+<select id="line" name="line" required>
+{line_options}
+</select></div>
+<button type="submit" class="quiet">Show stations</button>
+</form>"""
+        if len(lines) > 1
+        else ""
+    )
+    line_field = (
+        f'<input type="hidden" name="line" value="{_e(line_id)}">'
+        if len(lines) > 1
+        else f"""<div class="field"><label for="line">Line</label>
+<select id="line" name="line" required>
+{line_options}
+</select></div>"""
+    )
+    stations_note = (
+        f'<p class="small">Stations on the {_e(chosen.label)}.</p>'
+        if chosen is not None and len(lines) > 1
+        else ""
     )
     ends = sorted(s.name for s in stations if s.is_terminus)
     ends_note = (
@@ -237,12 +293,12 @@ def _form(
         if ends
         else ""
     )
-    return f"""<form class="card" method="get" action="/">
-<h2>{_e(heading)}</h2>
-<div class="field"><label for="line">Line</label>
-<select id="line" name="line" required>
-{line_options}
-</select></div>
+    return f"""<section class="card" aria-labelledby="form-heading">
+<h2 id="form-heading">{_e(heading)}</h2>
+{line_picker}
+<form method="get" action="/">
+{line_field}
+{stations_note}
 <div class="pair">
 <div class="field"><label for="from">From</label>
 <select id="from" name="from" required>
@@ -258,7 +314,8 @@ def _form(
  min="{earliest:%Y-%m-%dT%H:%M}" max="{local_now:%Y-%m-%dT%H:%M}"></div>
 <button type="submit">Check this trip</button>
 {ends_note}
-</form>"""
+</form>
+</section>"""
 
 
 def _said(result: Answer) -> str:
@@ -287,6 +344,17 @@ def _said(result: Answer) -> str:
             else "<p>We have no record of what TfL said at the time.</p>"
         )
     return "\n".join(parts)
+
+
+def _refund(outlook: RefundOutlook) -> str:
+    return (
+        f'<div class="refund {_e(outlook.outlook)}">\n'
+        "<h3>Refund from TfL?</h3>\n"
+        f'<p class="outlook">{_e(REFUND_WORDS[outlook.outlook])}</p>\n'
+        f"<p>{_e(outlook.because)}</p>\n"
+        f'<p class="small">{REFUND_HOW} See <a href="{REFUNDS_URL}">TfL&#8217;s refunds '
+        "page</a>.</p>\n</div>"
+    )
 
 
 def _answer(result: Answer, now: datetime) -> str:
@@ -333,11 +401,13 @@ def _answer(result: Answer, now: datetime) -> str:
             "so it does not prove that none did.</p>"
         )
     lines.append(_said(result))
-    if result.strike_day:
+    if result.strike_day and result.refund is None:
         lines.append(
             "<p>A strike was called for this day. TfL does not refund delays caused by strikes.</p>"
         )
-    if result.verdict == "late_15":
+    if result.refund is not None:
+        lines.append(_refund(result.refund))
+    elif result.verdict == "late_15":
         lines.append(
             f'<p>{_e(REFUND_NOTE)} See <a href="{REFUNDS_URL}">TfL&#8217;s refunds page</a>.</p>'
         )
@@ -432,7 +502,7 @@ def _share(result: Answer | None, now: datetime) -> str:
 def render(
     *,
     now: datetime,
-    lines: Sequence[str] = (),
+    lines: Sequence[LineInfo] = (),
     line_id: str | None = None,
     stations: Sequence[StationInfo] = (),
     from_id: str | None = None,

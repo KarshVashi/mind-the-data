@@ -1,4 +1,4 @@
-"""The read-only web service: /live, /health, /lines/{line}/stations, /trips and the page.
+"""The read-only web service: /live, /health, /lines, /lines/{line}/stations, /trips and the page.
 
 It reads one small database through a read-only user, in read-only
 transactions with a 2-second statement limit, and has no AWS access at all
@@ -8,9 +8,11 @@ question.
 
 import json
 import logging
+import os
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
@@ -20,8 +22,21 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from psycopg.rows import TupleRow
 from starlette.middleware.base import RequestResponseEndpoint
 
+from mtd_late.causes import SHOW_REFUND_OUTLOOK
+from mtd_late.lines import CHECKER_LINES, SHOWN_LINES
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
-from mtd_late.lookup import Answer, Refused, Said, StationInfo, answer, line_stations, message
+from mtd_late.lookup import (
+    Answer,
+    LineInfo,
+    Refused,
+    Said,
+    StationInfo,
+    answer,
+    line_info,
+    line_stations,
+    lines,
+    message,
+)
 from mtd_late.page import SHARE_IMAGE, SHARE_PNG, STYLE, Problem, render
 from mtd_late.store import can_do_more_than_read
 from mtd_pg.migrate import connect
@@ -121,19 +136,26 @@ def _station(station: StationInfo) -> dict[str, object]:
     }
 
 
-def _said(said: Said) -> dict[str, object]:
-    return {
+def _said(said: Said, *, outlook: bool) -> dict[str, object]:
+    fields: dict[str, object] = {
         "from": _iso(said.starts_at),
         "to": _iso(said.ends_at),
         "status": said.status,
         "reason": said.reason,
-        "planned": said.is_planned,
     }
+    if outlook:
+        fields["cause"] = said.cause
+    fields["planned"] = said.is_planned
+    return fields
 
 
-def answer_json(result: Answer) -> dict[str, object]:
-    return {
+def answer_json(result: Answer, *, outlook: bool = True) -> dict[str, object]:
+    """The API's answer. Without the outlook (ADR-023 not yet accepted), it has no
+    cause on what TfL said and no refund field, as D81 settled it."""
+    refund = result.refund
+    body: dict[str, object] = {
         "line": result.line_id,
+        "line_name": result.line_name,
         "from": {"id": result.from_station.station_id, "name": result.from_station.name},
         "to": {"id": result.to_station.station_id, "name": result.to_station.name},
         "asked_at": _iso(result.asked_at),
@@ -146,11 +168,30 @@ def answer_json(result: Answer) -> dict[str, object]:
         "compared_days": result.compared_days,
         "late_minutes": result.late_minutes,
         "arrived_at": _iso(result.arrived_at),
-        "tfl_said": [_said(s) for s in result.tfl_said],
+        "tfl_said": [_said(s, outlook=outlook) for s in result.tfl_said],
         "status_not_recorded": result.status_not_recorded,
         "strike_day": result.strike_day,
         "data_to": _day(result.data_to),
     }
+    if outlook:
+        # Only for a trip 15 minutes or more longer than usual; never a decision.
+        body["refund"] = (
+            None
+            if refund is None
+            else {
+                "outlook": refund.outlook,
+                "because": refund.because,
+                "refund_minutes": refund.refund_minutes,
+            }
+        )
+    return body
+
+
+def without_outlook(result: Answer) -> Answer:
+    """The answer as D81 settled it: no cause on what TfL said, and no refund outlook."""
+    return replace(
+        result, refund=None, tfl_said=tuple(replace(s, cause=None) for s in result.tfl_said)
+    )
 
 
 def _cache_for(result: Answer) -> dict[str, str]:
@@ -172,9 +213,33 @@ def _bad_time(exc: AskedTimeError) -> JSONResponse:
     return JSONResponse({"detail": detail}, status_code=422, headers=BRIEF)
 
 
-def _lines(conn: Conn) -> list[str]:
-    rows = conn.execute("select distinct line_id from station order by line_id").fetchall()
-    return [str(r[0]) for r in rows]
+def _first_line(ids: Sequence[str]) -> str | None:
+    """The line the page opens on: the first in CHECKER_LINES order (the Central first,
+    the line with the longest record), not the first by name."""
+    return next((line for line in CHECKER_LINES if line in ids), ids[0] if ids else None)
+
+
+def shown_lines(environ: Mapping[str, str] | None = None) -> frozenset[str]:
+    """The lines the page and API answer for: LATE_SHOWN_LINES (comma-separated), else SHOWN_LINES.
+
+    The nightly load fills every line in CHECKER_LINES, so a line's days are
+    ready the moment its incident check is written up and it is listed here.
+    """
+    env = os.environ if environ is None else environ
+    listed = [line.strip() for line in env.get("LATE_SHOWN_LINES", "").split(",") if line.strip()]
+    return frozenset(listed or SHOWN_LINES)
+
+
+def refund_outlook_shown(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether answers carry the cause and the refund outlook: LATE_REFUND_OUTLOOK
+    (1 or 0), else SHOW_REFUND_OUTLOOK. Off, the page keeps D81's refund note."""
+    env = os.environ if environ is None else environ
+    value = env.get("LATE_REFUND_OUTLOOK", "").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    return SHOW_REFUND_OUTLOOK
 
 
 def create_app(
@@ -183,8 +248,16 @@ def create_app(
     now: Callable[[], datetime] = utc_now,
     retry_delay: float = 1.0,
     sleep: Callable[[float], None] = time.sleep,
+    shown: Collection[str] | None = None,
+    outlook: bool | None = None,
 ) -> FastAPI:
     db = Database(conninfo, retry_delay=retry_delay, sleep=sleep)
+    shown = shown_lines() if shown is None else frozenset(shown)
+    with_outlook = refund_outlook_shown() if outlook is None else outlook
+
+    def settled(result: Answer) -> Answer:
+        return result if with_outlook else without_outlook(result)
+
     # No generated docs: they would load script from elsewhere.
     app = FastAPI(
         title="Was my train really late?", docs_url=None, redoc_url=None, openapi_url=None
@@ -252,10 +325,35 @@ def create_app(
             headers=NO_STORE,
         )
 
+    @app.get("/lines")
+    def line_list() -> JSONResponse:
+        try:
+            with db.reading() as conn:
+                found = lines(conn, shown)
+        except Unavailable:
+            return JSONResponse(
+                {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
+            )
+        return JSONResponse(
+            {
+                "lines": [
+                    {
+                        "id": f.line_id,
+                        "name": f.name,
+                        "label": f.label,
+                        "refund_minutes": f.refund_minutes,
+                    }
+                    for f in found
+                ]
+            },
+            headers=BRIEF,
+        )
+
     @app.get("/lines/{line_id}/stations")
     def stations(line_id: Annotated[str, Path(max_length=40)]) -> JSONResponse:
         try:
             with db.reading() as conn:
+                line_info(conn, line_id, shown)
                 found = line_stations(conn, line_id)
         except Refused as exc:
             return _refused(exc)
@@ -281,7 +379,7 @@ def create_app(
             return _bad_time(exc)
         try:
             with db.reading() as conn:
-                result = answer(conn, line, from_id, to, asked_at, now=now())
+                result = settled(answer(conn, line, from_id, to, asked_at, now=now(), shown=shown))
         except Refused as exc:
             return _refused(exc)
         except Unavailable:
@@ -289,7 +387,7 @@ def create_app(
                 {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
             )
         request.state.verdict = result.verdict
-        return JSONResponse(answer_json(result), headers=_cache_for(result))
+        return JSONResponse(answer_json(result, outlook=with_outlook), headers=_cache_for(result))
 
     @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
     def index(
@@ -301,7 +399,7 @@ def create_app(
     ) -> HTMLResponse:
         moment = now()
         from_id, to, at = from_id or None, to or None, at or None
-        lines: list[str] = []
+        loaded: list[LineInfo] = []
         line_id: str | None = None
         found: Sequence[StationInfo] = ()
         result: Answer | None = None
@@ -309,15 +407,24 @@ def create_app(
         status, headers = 200, BRIEF
         try:
             with db.reading() as conn:
-                lines = _lines(conn)
-                line_id = line if line in lines else (lines[0] if lines else None)
+                loaded = lines(conn, shown)
+                ids = [found_line.line_id for found_line in loaded]
+                line_id = line if line in ids else _first_line(ids)
                 if line_id is not None:
                     found = line_stations(conn, line_id)
                 if from_id and to and at:
                     try:
                         asked_at = parse_asked_at(at)
-                        result = answer(
-                            conn, line or line_id or "", from_id, to, asked_at, now=moment
+                        result = settled(
+                            answer(
+                                conn,
+                                line or line_id or "",
+                                from_id,
+                                to,
+                                asked_at,
+                                now=moment,
+                                shown=shown,
+                            )
                         )
                     except AskedTimeError as exc:
                         status, problem = 422, Problem(exc.message, exc.readings)
@@ -330,12 +437,12 @@ def create_app(
                     problem = Problem("Pick both stations and a time.")
         except Unavailable:
             status, headers, result, problem = 503, NO_STORE, None, Problem(UNAVAILABLE)
-        if not lines and problem is None:
+        if not loaded and problem is None:
             # The first load changes this page, so a cached copy would hide it.
             headers = NO_STORE
         html = render(
             now=moment,
-            lines=lines,
+            lines=loaded,
             line_id=line_id,
             stations=found,
             from_id=from_id,

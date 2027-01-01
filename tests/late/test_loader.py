@@ -2,6 +2,7 @@
 
 import json
 import re
+import threading
 from datetime import date
 
 import pytest
@@ -144,7 +145,8 @@ def test_a_bad_day_is_counted_and_the_others_still_load(
     athena.days_read.clear()
     athena.bad_day = None
     loader.run(conn, athena, [LINE], today=TODAY, days=5, reload=False, source_commit="abc123")
-    assert athena.days_read == [date(2026, 12, 24), date(2026, 12, 23), date(2026, 12, 22)]
+    # Days are read side by side, so the order they are asked for is not fixed.
+    assert sorted(athena.days_read) == [date(2026, 12, 22), date(2026, 12, 23), date(2026, 12, 24)]
 
 
 def test_a_line_that_fails_does_not_stop_the_next(conn: Conn) -> None:
@@ -162,3 +164,31 @@ def test_days_past_the_keep_window_are_dropped(conn: Conn) -> None:
     later = date(2027, 2, 20)
     loader.run(conn, athena, [LINE], today=later, days=1, reload=False, source_commit="x")
     assert store.loaded_days(conn, LINE) == {date(2027, 2, 19)}
+
+
+def test_days_read_side_by_side_come_back_in_plan_order() -> None:
+    seen_threads: set[int] = set()
+    gate = threading.Barrier(3, timeout=5)
+    columns = {
+        "int_station_vehicle_passes": PASS_COLUMNS,
+        "int_status_intervals": STATUS_COLUMNS,
+        "stg_line_arrival_polls": ["polled_at"],
+    }
+
+    def query(sql: str) -> FakeResult:
+        seen_threads.add(threading.get_ident())
+        if "int_station_vehicle_passes" in sql:
+            # Three days must be in flight at once to pass the barrier.
+            gate.wait()
+            if "2026-12-02" in sql:
+                raise RuntimeError("bad day")
+        table = next(name for name in columns if name in sql)
+        return FakeResult(columns[table], [])
+
+    days = [date(2026, 12, 1), date(2026, 12, 2), date(2026, 12, 3)]
+    results = list(loader.read_days(query, LINE, days, readers=3))
+    assert [day for day, _, _ in results] == days
+    assert isinstance(results[1][1], RuntimeError)
+    assert not isinstance(results[0][1], Exception)
+    assert not isinstance(results[2][1], Exception)
+    assert len(seen_threads) == 3
