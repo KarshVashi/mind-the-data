@@ -50,14 +50,14 @@ It is designed to run for under £5 a month, unattended, with CloudWatch alarms 
 
 The late-trip checker answers programs as well as people, with the same answers as its page (ADR-024). Nobody signs in. Requests are rate limited like the page's (D82), and the free service sleeps when idle, so the first request after a quiet spell can take about a minute or say the database is waking up: ask again.
 
-**The JSON API.** Three read-only routes. The lines it answers for, then one trip, asked in London time (any time in the last 28 days):
+**The JSON API.** Three read-only routes. The lines it answers for, then one trip. Replace `YYYY-MM-DDTHH:MM` with a time in the last 28 days, in London time, such as `2026-12-29T08:20`; an older one is refused as `too_old`:
 
 ```sh
 curl https://late.karshvashi.com/lines
-curl 'https://late.karshvashi.com/trips?line=central&from=940GZZLUSTD&to=940GZZLUOXC&at=2026-12-29T08:20'
+curl 'https://late.karshvashi.com/trips?line=central&from=940GZZLUSTD&to=940GZZLUOXC&at=YYYY-MM-DDTHH:MM'
 ```
 
-`GET /lines/{line}/stations` gives each station's id, name and whether it is an end of the line. An answer has a `verdict`: `late_15` (15 or more minutes longer than usual), `not_late_15` (not 15 or more minutes over usual, which is not the same as on time), `no_train` (no train seen making the trip within 90 minutes, which is not a delay) or `not_known`, with a `reason` and a plain `message`. A question it will not answer gets a 4xx with `{"detail": {"code": ..., "message": ...}}`. The checker never decides refunds; only TfL does. [docs/methodology.md](docs/methodology.md#late-trip-checker) says how each answer is worked out.
+`GET /lines/{line}/stations` gives each station's id, name and whether it is an end of the line. An answer has a `verdict`: `late_15` (15 or more minutes longer than usual), `not_late_15` (not 15 or more minutes over usual, which is not the same as on time), `no_train` (unclear: no train seen making the trip within 90 minutes, so neither late nor not late) or `not_known`, with a `reason` and a plain `message`. A question it will not answer gets a 4xx with `{"detail": {"code": ..., "message": ...}}`. The checker never decides refunds; only TfL does. [docs/methodology.md](docs/methodology.md#late-trip-checker) says how each answer is worked out.
 
 **The MCP server.** MCP clients connect to `https://late.karshvashi.com/mcp` (streamable HTTP; each request gets one JSON response, and nothing is streamed). Its tools are `list_lines`, `find_stations` and `check_trip`; `check_trip` takes station names as well as ids and, when a name could be more than one station, says so and lists the candidates rather than picking one.
 
