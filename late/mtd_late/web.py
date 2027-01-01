@@ -16,7 +16,7 @@ import os
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
@@ -91,9 +91,26 @@ def _down(exc: Unavailable) -> tuple[str, str, dict[str, str]]:
     return "unavailable", UNAVAILABLE, {**NO_STORE, "Retry-After": str(WAKE_SECONDS)}
 
 
-def _down_json(exc: Unavailable) -> JSONResponse:
-    code, text, headers = _down(exc)
-    return JSONResponse({"detail": {"code": code, "message": text}}, 503, headers)
+Failure = Refused | AskedTimeError | Unavailable
+
+
+def failure(exc: Failure) -> tuple[int, dict[str, object], dict[str, str]]:
+    """The status, detail and headers of the API's answer to a question it will not
+    or cannot answer."""
+    if isinstance(exc, Unavailable):
+        code, text, headers = _down(exc)
+        return 503, {"code": code, "message": text}, headers
+    detail: dict[str, object] = {"code": exc.code, "message": exc.message}
+    if isinstance(exc, AskedTimeError):
+        if exc.readings:
+            detail["readings"] = [london(r).isoformat(timespec="minutes") for r in exc.readings]
+        return 422, detail, BRIEF
+    return exc.status, detail, BRIEF
+
+
+def _failed(exc: Failure) -> JSONResponse:
+    status, detail, headers = failure(exc)
+    return JSONResponse({"detail": detail}, status_code=status, headers=headers)
 
 
 def utc_now() -> datetime:
@@ -173,7 +190,7 @@ def _minutes(span: timedelta | None) -> float | None:
     return None if span is None else round(span.total_seconds() / 60, 1)
 
 
-def _station(station: StationInfo) -> dict[str, object]:
+def station_json(station: StationInfo) -> dict[str, object]:
     return {
         "id": station.station_id,
         "name": station.name,
@@ -244,19 +261,69 @@ def _cache_for(result: Answer) -> dict[str, str]:
     return BRIEF if result.verdict == "not_known" else SETTLED
 
 
-def _refused(exc: Refused) -> JSONResponse:
-    return JSONResponse(
-        {"detail": {"code": exc.code, "message": exc.message}},
-        status_code=exc.status,
-        headers=BRIEF,
-    )
+def lines_json(found: Sequence[LineInfo]) -> dict[str, object]:
+    return {
+        "lines": [
+            {
+                "id": f.line_id,
+                "name": f.name,
+                "label": f.label,
+                "refund_minutes": f.refund_minutes,
+            }
+            for f in found
+        ]
+    }
 
 
-def _bad_time(exc: AskedTimeError) -> JSONResponse:
-    detail: dict[str, object] = {"code": exc.code, "message": exc.message}
-    if exc.readings:
-        detail["readings"] = [london(r).isoformat(timespec="minutes") for r in exc.readings]
-    return JSONResponse({"detail": detail}, status_code=422, headers=BRIEF)
+def stations_json(line_id: str, found: Sequence[StationInfo]) -> dict[str, object]:
+    return {"line": line_id, "stations": [station_json(s) for s in found]}
+
+
+# Turns what a caller typed for a station into the line's station id, or refuses.
+Resolve = Callable[[Sequence[StationInfo], str], str]
+
+
+@dataclass(frozen=True)
+class Checker:
+    """The API's code path, in one place so that anything else asking the same
+    questions answers only for the shown lines, drops the outlook while it is off,
+    and refuses the same questions in the same words."""
+
+    db: Database
+    now: Callable[[], datetime]
+    shown: frozenset[str]
+    outlook: bool
+
+    def settled(self, result: Answer) -> Answer:
+        return result if self.outlook else without_outlook(result)
+
+    def shown_lines(self) -> list[LineInfo]:
+        with self.db.reading() as conn:
+            return lines(conn, self.shown)
+
+    def stations(self, line_id: str) -> list[StationInfo]:
+        with self.db.reading() as conn:
+            line_info(conn, line_id, self.shown)
+            return line_stations(conn, line_id)
+
+    def trip(
+        self, line_id: str, from_id: str, to_id: str, at: str, *, resolve: Resolve | None = None
+    ) -> Answer:
+        """The answer to one question. With `resolve`, the stations are first looked up
+        on the line, in the same transaction, so a name costs no second connection."""
+        asked_at = parse_asked_at(at)
+        with self.db.reading() as conn:
+            if resolve is not None:
+                line_info(conn, line_id, self.shown)
+                found = line_stations(conn, line_id)
+                from_id, to_id = resolve(found, from_id), resolve(found, to_id)
+            result = answer(
+                conn, line_id, from_id, to_id, asked_at, now=self.now(), shown=self.shown
+            )
+        return self.settled(result)
+
+    def trip_json(self, result: Answer) -> dict[str, object]:
+        return answer_json(result, outlook=self.outlook)
 
 
 def _first_line(ids: Sequence[str]) -> str | None:
@@ -300,15 +367,20 @@ def create_app(
 ) -> FastAPI:
     limiter = Limiter(Settings.from_env()) if limiter is None else limiter
     db = Database(conninfo, retry_delay=retry_delay, sleep=sleep, slots=limiter.slots)
-    shown = shown_lines() if shown is None else frozenset(shown)
-    with_outlook = refund_outlook_shown() if outlook is None else outlook
-
-    def settled(result: Answer) -> Answer:
-        return result if with_outlook else without_outlook(result)
+    checker = Checker(
+        db=db,
+        now=now,
+        shown=shown_lines() if shown is None else frozenset(shown),
+        outlook=refund_outlook_shown() if outlook is None else outlook,
+    )
+    shown, settled = checker.shown, checker.settled
 
     # No generated docs: they would load script from elsewhere.
     app = FastAPI(
-        title="Was my train really late?", docs_url=None, redoc_url=None, openapi_url=None
+        title="Was my train really late?",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
     # For code mounted later (the /mcp tools): the same limits and the same slots.
     app.state.limiter, app.state.db = limiter, db
@@ -394,38 +466,18 @@ def create_app(
     @app.get("/lines")
     def line_list() -> JSONResponse:
         try:
-            with db.reading() as conn:
-                found = lines(conn, shown)
+            found = checker.shown_lines()
         except Unavailable as exc:
-            return _down_json(exc)
-        return JSONResponse(
-            {
-                "lines": [
-                    {
-                        "id": f.line_id,
-                        "name": f.name,
-                        "label": f.label,
-                        "refund_minutes": f.refund_minutes,
-                    }
-                    for f in found
-                ]
-            },
-            headers=BRIEF,
-        )
+            return _failed(exc)
+        return JSONResponse(lines_json(found), headers=BRIEF)
 
     @app.get("/lines/{line_id}/stations")
     def stations(line_id: Annotated[str, Path(max_length=40)]) -> JSONResponse:
         try:
-            with db.reading() as conn:
-                line_info(conn, line_id, shown)
-                found = line_stations(conn, line_id)
-        except Refused as exc:
-            return _refused(exc)
-        except Unavailable as exc:
-            return _down_json(exc)
-        return JSONResponse(
-            {"line": line_id, "stations": [_station(s) for s in found]}, headers=SETTLED
-        )
+            found = checker.stations(line_id)
+        except (Refused, Unavailable) as exc:
+            return _failed(exc)
+        return JSONResponse(stations_json(line_id, found), headers=SETTLED)
 
     @app.get("/trips")
     def trips(
@@ -436,18 +488,11 @@ def create_app(
         at: Annotated[str, Query(max_length=40)],
     ) -> JSONResponse:
         try:
-            asked_at = parse_asked_at(at)
-        except AskedTimeError as exc:
-            return _bad_time(exc)
-        try:
-            with db.reading() as conn:
-                result = settled(answer(conn, line, from_id, to, asked_at, now=now(), shown=shown))
-        except Refused as exc:
-            return _refused(exc)
-        except Unavailable as exc:
-            return _down_json(exc)
+            result = checker.trip(line, from_id, to, at)
+        except (AskedTimeError, Refused, Unavailable) as exc:
+            return _failed(exc)
         request.state.verdict = result.verdict
-        return JSONResponse(answer_json(result, outlook=with_outlook), headers=_cache_for(result))
+        return JSONResponse(checker.trip_json(result), headers=_cache_for(result))
 
     @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
     def index(
