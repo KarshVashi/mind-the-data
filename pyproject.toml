@@ -43,6 +43,8 @@ pg = [
 late = [
     {include-group = "pg"},
     "fastapi>=0.146",
+    # The public MCP server at /mcp (ADR-024), served by the same process.
+    "mcp>=2.3,<3",
     "uvicorn>=0.54",
 ]
 
