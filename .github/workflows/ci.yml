@@ -66,7 +66,7 @@ jobs:
 
   # The late-trip checker's image (ADR-022): it builds, runs as a non-root
   # user, sets up a fresh database through the read and write users, and
-  # answers /health and the page. Nothing is pushed anywhere.
+  # answers /health, the page and /mcp. Nothing is pushed anywhere.
   late-image:
     name: late-image
     runs-on: ubuntu-24.04
@@ -146,6 +146,29 @@ jobs:
           echo
           curl --silent --show-error --fail --output page.html http://127.0.0.1:8000/
           grep --quiet "Powered by TfL Open Data" page.html
+
+      # The MCP server at /mcp (ADR-024): initialize, list the tools and call one.
+      # The store is empty, so list_lines answers with no lines.
+      - name: mcp
+        run: |
+          mcp() {
+            curl --silent --show-error --fail http://127.0.0.1:8000/mcp \
+              --header "content-type: application/json" \
+              --header "accept: application/json, text/event-stream" \
+              --header "mcp-protocol-version: 2025-11-25" --data "$1"
+          }
+          mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' | tee init.json
+          echo
+          grep --quiet '"name":"was-my-train-really-late"' init.json
+          mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | tee tools.json
+          echo
+          for tool in list_lines find_stations check_trip; do
+            grep --quiet "\"name\":\"$tool\"" tools.json
+          done
+          mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_lines","arguments":{}}}' | tee call.json
+          echo
+          grep --quiet '"structuredContent":{"lines":\[\]}' call.json
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8000/mcp)" = 405
 
       - name: service log
         if: ${{ always() }}
