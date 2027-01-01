@@ -569,6 +569,15 @@ def test_an_unknown_host_is_refused(http: TestClient) -> None:
     assert post(http, INITIALIZE, origin=SITE).status_code == 200
 
 
+def test_the_newer_protocol_revision_is_held_to_the_same_checks(http: TestClient) -> None:
+    newer = {"mcp-protocol-version": "2026-07-28"}
+    assert post(http, INITIALIZE, host="elsewhere.example", **newer).status_code == 421
+    padded = {**INITIALIZE, "params": {"pad": "x" * MAX_BODY}}
+    assert post(http, padded, **newer).status_code == 413
+    answer = post(http, rpc("tools/list"), **newer)
+    assert answer.headers["content-type"].startswith("application/json")
+
+
 def test_the_hosts_can_be_changed(conn: Conn, reader_conninfo: str) -> None:
     app = create_app(reader_conninfo, now=lambda: NOW, mcp_hosts=["late.test"])
     with TestClient(app, base_url="http://late.test") as client:
