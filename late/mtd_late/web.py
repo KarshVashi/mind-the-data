@@ -1,9 +1,13 @@
-"""The read-only web service: /live, /health, /lines, /lines/{line}/stations, /trips and the page.
+"""The read-only web service: /live, /health, /lines, /lines/{line}/stations, /trips, /mcp
+and the page.
 
 It reads one small database through a read-only user, in read-only
 transactions with a 2-second statement limit, and has no AWS access at all
 (ADR-022). It logs one JSON line per request, with no IP address and no
 question.
+
+/mcp is an MCP server over the same questions (mtd_late.mcp_server, ADR-024).
+The JSON API and it share one code path, the Checker below.
 
 Every path that can reach the database is rate limited per client and for
 everyone, and database work is capped at a few connections at once (D82,
@@ -96,7 +100,7 @@ Failure = Refused | AskedTimeError | Unavailable
 
 def failure(exc: Failure) -> tuple[int, dict[str, object], dict[str, str]]:
     """The status, detail and headers of the API's answer to a question it will not
-    or cannot answer."""
+    or cannot answer. The /mcp tools give the same detail as a tool error."""
     if isinstance(exc, Unavailable):
         code, text, headers = _down(exc)
         return 503, {"code": code, "message": text}, headers
@@ -285,9 +289,9 @@ Resolve = Callable[[Sequence[StationInfo], str], str]
 
 @dataclass(frozen=True)
 class Checker:
-    """The API's code path, in one place so that anything else asking the same
-    questions answers only for the shown lines, drops the outlook while it is off,
-    and refuses the same questions in the same words."""
+    """The API's code path: the routes and the /mcp tools (ADR-024) both call it, so
+    both answer only for the shown lines, drop the outlook while it is off, and
+    refuse the same questions in the same words."""
 
     db: Database
     now: Callable[[], datetime]
@@ -364,6 +368,8 @@ def create_app(
     shown: Collection[str] | None = None,
     outlook: bool | None = None,
     limiter: Limiter | None = None,
+    mcp: bool | None = None,
+    mcp_hosts: Sequence[str] | None = None,
 ) -> FastAPI:
     limiter = Limiter(Settings.from_env()) if limiter is None else limiter
     db = Database(conninfo, retry_delay=retry_delay, sleep=sleep, slots=limiter.slots)
@@ -375,15 +381,27 @@ def create_app(
     )
     shown, settled = checker.shown, checker.settled
 
+    # Imported here: mcp_server builds on the Checker above.
+    from mtd_late import mcp_server
+
+    endpoint = None
+    if mcp_server.enabled() if mcp is None else mcp:
+        endpoint = mcp_server.Endpoint(
+            checker, mcp_server.allowed_hosts() if mcp_hosts is None else mcp_hosts
+        )
+
     # No generated docs: they would load script from elsewhere.
     app = FastAPI(
         title="Was my train really late?",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=None if endpoint is None else endpoint.lifespan,
     )
     # For code mounted later (the /mcp tools): the same limits and the same slots.
-    app.state.limiter, app.state.db = limiter, db
+    app.state.limiter, app.state.db, app.state.mcp = limiter, db, endpoint
+    if endpoint is not None:
+        app.router.routes.append(endpoint.route)
 
     def refused_page(text: str) -> str:
         return render(now=now(), problem=Problem(text))
