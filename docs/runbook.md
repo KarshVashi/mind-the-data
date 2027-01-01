@@ -923,27 +923,29 @@ The load works out every stored cause again on each run (`causes_changed` in its
 
 Every path except `/live`, `/style.css`, `/share.png` and `/favicon.ico` is rate limited per client, with a global ceiling and a cap on database work behind it (D82, `late/mtd_late/limits.py`). Over a client's limit the service answers 429; over the global ceiling, or with every database slot taken, 503 ("busy"). Both carry `Retry-After`. `/live` is never limited, so Render's health check and the keep-awake pings are unaffected.
 
-Set these on the Render service (Environment) to change a limit; each takes effect at the next deploy or restart. A value that is not a number of 0 or more stops the service starting, so check the deploy's log after a change.
+Set these on the Render service (Environment) to change a limit; each takes effect at the next deploy or restart. A value that is not a number, or is below its smallest allowed value, is ignored: the service starts with the default and logs a line with `"event": "bad_setting"` and the variable's name. So check the deploy's log after a change. 0 is not "no limit": a burst of 0 or a rate of 0 is refused in the same way. `LATE_LIMITS=0` is the only way to switch the limits off.
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `LATE_LIMIT_CLIENT_BURST` | 30 | requests one client may make at once |
-| `LATE_LIMIT_CLIENT_PER_MINUTE` | 12 | how fast a client's allowance comes back |
-| `LATE_LIMIT_GLOBAL_BURST` | 60 | requests from everyone at once |
-| `LATE_LIMIT_GLOBAL_PER_SECOND` | 5 | how fast everyone's allowance comes back |
-| `LATE_LIMIT_IN_FLIGHT` | 16 | requests inside the app at once, waiting for the database or reading |
-| `LATE_DB_SLOTS` | 4 | database connections at once |
-| `LATE_DB_WAIT_SECONDS` | 3 | longest wait for a database slot |
-| `LATE_LIMIT_CLIENTS` | 10000 | clients remembered at once |
-| `LATE_CLIENT_ADDRESS_HEADERS` | `cf-connecting-ip,true-client-ip,x-forwarded-for` | where the client's address is read from, in order |
-| `LATE_LIMITS` | on | `0` switches off the per-client and global limits; the database cap stays |
+| Variable | Default | Smallest | Meaning |
+| --- | --- | --- | --- |
+| `LATE_LIMIT_CLIENT_BURST` | 30 | 1 | requests one client may make at once |
+| `LATE_LIMIT_CLIENT_PER_MINUTE` | 12 | above 0 | how fast a client's allowance comes back |
+| `LATE_LIMIT_GLOBAL_BURST` | 60 | 1 | requests from everyone at once |
+| `LATE_LIMIT_GLOBAL_PER_SECOND` | 5 | above 0 | how fast everyone's allowance comes back |
+| `LATE_LIMIT_IN_FLIGHT` | 16 | 1 | requests inside the app at once, waiting for the database or reading |
+| `LATE_DB_SLOTS` | 4 | 1 | database connections at once |
+| `LATE_DB_WAIT_SECONDS` | 3 | 0 | longest wait for a database slot |
+| `LATE_LIMIT_CLIENTS` | 10000 | 1 | clients remembered at once |
+| `LATE_CLIENT_ADDRESS_HEADERS` | `cf-connecting-ip,true-client-ip,x-forwarded-for` | | where the client's address is read from, in order |
+| `LATE_LIMITS` | on | | `0` switches off the per-client and global limits; the database cap stays |
+
+An IPv6 client is counted by its /64, so everyone behind one IPv6 home or office connection shares one allowance, as they do behind one IPv4 address.
 
 **Reading limit events.** Each request's log line (Render, Logs) has `client_source` and `limited`:
 
 - `"limited": "client"`: one client went over its own limit (429). A few now and then is a person in a hurry or an office behind one address.
 - `"limited": "everyone"`: the global ceiling (503). Many clients at once, or one spreading its requests over many addresses.
 - `"limited": "in_flight"`: too many requests were already waiting for the database (503).
-- `"status": 503` with no `limited`: the database was slow, asleep or every slot stayed taken; the page says so.
+- `"status": 503` with no `limited`: the database was slow, asleep or every slot stayed taken; the page says so. While the free database wakes, the first few visitors hold every slot through the connection and its one retry (up to about 20 seconds), so a visitor arriving then sees "busy" rather than "waking up". Both clear on their own once the database answers.
 
 The log never holds the address. Search the logs for `"limited"` to count refusals.
 
@@ -952,8 +954,8 @@ The log never holds the address. Search the logs for `"limited"` to count refusa
 **Under abuse.**
 
 1. Look at the logs: which routes, and whether the refusals are `client` (one address) or `everyone` (many).
-2. One address: nothing to do, the per-client limit holds it. Lower `LATE_LIMIT_CLIENT_PER_MINUTE` if it still costs too much.
-3. Many addresses: lower `LATE_LIMIT_GLOBAL_PER_SECOND` and `LATE_DB_SLOTS` (to 2, say). People may see "busy" for a while, but the database stays small.
+2. One address: nothing to do, the per-client limit holds it. Lower `LATE_LIMIT_CLIENT_PER_MINUTE` if it still costs too much (to 2, say; not 0).
+3. Many addresses: lower `LATE_LIMIT_GLOBAL_PER_SECOND` and `LATE_DB_SLOTS` (to 2, say). People may see "busy" for a while, but the database stays small. After the deploy, search the log for `bad_setting`: if a value was mistyped, the default is in force, not your change.
 4. Watch Neon's compute use (Neon console, Monitoring). If the month's allowance is at risk, suspend the Render service (Switching it off, below) until the traffic stops: the page goes down, but nothing is lost.
 5. For a sustained flood, the lasting answer is at the edge, before traffic reaches the free service: proxy `late.karshvashi.com` through your own Cloudflare zone and add a rate limiting rule there (D82, alternatives). That is a change to your Cloudflare account, so it is yours to make.
 
