@@ -956,7 +956,7 @@ def test_a_piccadilly_question_is_refused_on_the_page_and_in_the_api(
     response = get(five, "/", asked)
     assert response.status_code == 404
     assert "does not cover that line" in response.text
-    assert "Piccadilly" not in response.text.replace("does not cover", "")
+    assert "Piccadilly" not in response.text
 
 
 def test_a_shown_line_with_no_day_loaded_yet_is_not_shown(

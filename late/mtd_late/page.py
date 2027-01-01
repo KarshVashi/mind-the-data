@@ -217,7 +217,7 @@ def _day(moment: datetime, now: datetime) -> str:
 
 
 def _on_line(result: Answer) -> str:
-    """ " on the Central line", so a station on several lines (Bank, Stratford) is not ambiguous."""
+    """Names the line (' on the Central line'), because stations such as Bank and Stratford sit on more than one."""
     return f" on the {result.line_name}" if result.line_name else ""
 
 
