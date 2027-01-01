@@ -142,11 +142,23 @@ def lines(conn: Conn, shown: Collection[str] | None = None) -> list[LineInfo]:
     return [line for line in found if shown is None or line.line_id in shown]
 
 
+def _has_loaded_day(conn: Conn, line_id: str) -> bool:
+    return (
+        conn.execute("select 1 from load_run where line_id = %s limit 1", (line_id,)).fetchone()
+        is not None
+    )
+
+
 def line_info(conn: Conn, line_id: str, shown: Collection[str] | None = None) -> LineInfo:
+    """One line's details. With `shown` given, a line answers only while listed there and
+    once its first day is loaded, the same rule as `lines`, so the page, /lines, the
+    stations and the trips agree between a line's first load and its first day."""
     row = conn.execute(
         "select line_name, refund_minutes from line where line_id = %s", (line_id,)
     ).fetchone()
     if row is None or (shown is not None and line_id not in shown):
+        raise Refused(404, "unknown_line", "The checker does not cover that line.")
+    if shown is not None and not _has_loaded_day(conn, line_id):
         raise Refused(404, "unknown_line", "The checker does not cover that line.")
     return LineInfo(line_id, str(row[0]), None if row[1] is None else int(row[1]))
 

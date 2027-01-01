@@ -19,6 +19,7 @@ from fastapi import FastAPI
 
 from mtd_late import page
 from mtd_late.causes import SHOW_REFUND_OUTLOOK
+from mtd_late.lines import CHECKER_LINES, SHOWN_LINES
 from mtd_late.lookup import Answer, StationInfo, decide
 from mtd_late.web import (
     BRIEF,
@@ -440,12 +441,15 @@ def test_an_outage_never_previews_a_verdict() -> None:
 def test_a_shared_answer_previews_its_verdict(app: FastAPI) -> None:
     late = get(app, "/", trip()).text
     assert (
-        '<meta property="og:description" content="Yes. Stratford to Oxford Circus at 08:25 on '
+        '<meta property="og:description" content="Yes. Stratford to Oxford Circus on the Central line at 08:25 on '
         "Thursday 10 December: longer than usual by 15 minutes or more "
         '(took 45 minutes, usually 25 minutes).">'
     ) in late
     calm = get(app, "/", trip(at="2026-12-10T07:25")).text
-    assert 'content="No. Stratford to Oxford Circus at 07:25 on Thursday 10 December' in calm
+    assert (
+        'content="No. Stratford to Oxford Circus on the Central line at 07:25 on Thursday 10 December'
+        in calm
+    )
     # Not known, and a refused question, say what the page does, not a verdict.
     for params in (trip(at="2026-12-06T12:00"), trip(to="940GZZLUNOPE")):
         html = get(app, "/", params).text
@@ -687,8 +691,8 @@ def test_a_loaded_line_not_yet_shown_stays_hidden(conn: Conn, app: FastAPI) -> N
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        (None, {"central"}),
-        ("", {"central"}),
+        (None, set(SHOWN_LINES)),
+        ("", set(SHOWN_LINES)),
         ("central, jubilee ,", {"central", "jubilee"}),
     ],
 )
@@ -830,3 +834,159 @@ def test_with_the_outlook_off_a_strike_day_keeps_both_notes(
     html = get(create_app(reader_conninfo, now=lambda: NOW), "/", trip()).text
     assert "A strike was called for this day. TfL does not refund delays caused by strikes." in html
     assert page.REFUND_NOTE in html
+
+
+# ---- the four lines that passed their incident check (ADR-023) ----------------------
+
+FOUR = ("bakerloo", "jubilee", "northern", "victoria")
+NAMES_OF = {
+    "bakerloo": "Bakerloo",
+    "jubilee": "Jubilee",
+    "northern": "Northern",
+    "victoria": "Victoria",
+    "piccadilly": "Piccadilly",
+}
+
+
+def add_line(conn: Conn, line_id: str, *, loaded: bool = True) -> None:
+    """A small line with two stations, and (unless `loaded` is false) one loaded day."""
+    conn.execute(
+        "insert into line (line_id, line_name, mode_name, refund_minutes)"
+        " values (%s, %s, 'tube', 15)",
+        (line_id, NAMES_OF[line_id]),
+    )
+    conn.execute(
+        "insert into station (line_id, station_id, station_name, is_terminus, line_order)"
+        " values (%s, %s, %s, false, 1), (%s, %s, %s, false, 2)",
+        (
+            line_id,
+            f"{line_id}-1",
+            f"{NAMES_OF[line_id]} one",
+            line_id,
+            f"{line_id}-2",
+            f"{NAMES_OF[line_id]} two",
+        ),
+    )
+    if loaded:
+        conn.execute(
+            "insert into load_run (line_id, london_date, day_kind, is_strike, passes,"
+            " status_intervals, poll_gaps, source_commit)"
+            " values (%s, '2026-12-10', 'weekday', false, 0, 0, 0, 'test')",
+            (line_id,),
+        )
+
+
+def test_every_shown_line_is_loaded_and_the_piccadilly_is_not_shown() -> None:
+    assert set(SHOWN_LINES) <= set(CHECKER_LINES)
+    assert SHOWN_LINES == ("central", *FOUR)
+    # Loaded in the same order the page opens on, the Central first.
+    assert list(SHOWN_LINES) == [line for line in CHECKER_LINES if line in SHOWN_LINES]
+    assert "piccadilly" in CHECKER_LINES
+    assert "piccadilly" not in SHOWN_LINES
+
+
+def five_lines(conn: Conn, reader_conninfo: str) -> FastAPI:
+    for line_id in (*FOUR, "piccadilly"):
+        add_line(conn, line_id)
+    return create_app(reader_conninfo, now=lambda: NOW, outlook=True)
+
+
+def test_the_api_lists_the_five_shown_lines_and_not_the_piccadilly(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    five = five_lines(conn, reader_conninfo)
+    found = get(five, "/lines").json()["lines"]
+    assert [line["id"] for line in found] == [
+        "bakerloo",
+        "central",
+        "jubilee",
+        "northern",
+        "victoria",
+    ]
+    assert get(five, "/lines/piccadilly/stations").status_code == 404
+    assert get(five, "/lines/northern/stations").status_code == 200
+
+
+def test_the_page_offers_five_lines_and_opens_on_the_central(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    html = get(five_lines(conn, reader_conninfo), "/").text
+    for name in ("Bakerloo", "Central", "Jubilee", "Northern", "Victoria"):
+        assert f">{name}</option>" in html
+    assert "Piccadilly" not in html
+    assert '<option value="central" selected>Central</option>' in html
+    assert '<input type="hidden" name="line" value="central">' in html
+    assert page.LEAD_WITH_LINES in html
+    assert "Stations on the Central line." in html
+    assert "Show stations" in html
+    assert "<script" not in html
+
+
+def test_choosing_another_line_leads_to_that_lines_stations(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    html = get(five_lines(conn, reader_conninfo), "/", {"line": "victoria"}).text
+    assert '<option value="victoria" selected>Victoria</option>' in html
+    assert '<input type="hidden" name="line" value="victoria">' in html
+    assert "Stations on the Victoria line." in html
+    assert "Victoria one" in html and "Stratford" not in html
+
+
+def test_the_picker_form_is_a_get_that_sends_only_the_line(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    html = get(five_lines(conn, reader_conninfo), "/").text
+    picker = html.split('<form class="lines"', 1)[1].split("</form>", 1)[0]
+    assert 'method="get" action="/"' in picker
+    assert 'name="line"' in picker
+    assert 'name="from"' not in picker and 'name="at"' not in picker
+
+
+def test_an_answer_names_the_line_it_is_about(app: FastAPI) -> None:
+    html = get(app, "/", trip()).text
+    assert "Stratford to Oxford Circus on the Central line at 08:25" in unescape(html)
+
+
+def test_a_piccadilly_question_is_refused_on_the_page_and_in_the_api(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    five = five_lines(conn, reader_conninfo)
+    asked = {"line": "piccadilly", "from": "piccadilly-1", "to": "piccadilly-2", "at": ASKED}
+    assert get(five, "/trips", asked).json()["detail"]["code"] == "unknown_line"
+    response = get(five, "/", asked)
+    assert response.status_code == 404
+    assert "does not cover that line" in response.text
+    assert "Piccadilly" not in response.text.replace("does not cover", "")
+
+
+def test_a_shown_line_with_no_day_loaded_yet_is_not_shown(
+    conn: Conn, app: FastAPI, reader_conninfo: str
+) -> None:
+    """Between merging the six-line load and its first night, the line's rows may exist
+    (its stations are written first) but no day is in: it must answer nowhere."""
+    add_line(conn, "bakerloo", loaded=False)
+    waiting = create_app(reader_conninfo, now=lambda: NOW, outlook=True)
+    assert [line["id"] for line in get(waiting, "/lines").json()["lines"]] == ["central"]
+    assert get(waiting, "/lines/bakerloo/stations").status_code == 404
+    asked = {"line": "bakerloo", "from": "bakerloo-1", "to": "bakerloo-2", "at": ASKED}
+    refused = get(waiting, "/trips", asked)
+    assert refused.status_code == 404
+    assert refused.json()["detail"]["code"] == "unknown_line"
+    html = get(waiting, "/").text
+    assert "Bakerloo" not in html
+    # Only the Central is loaded, so the page has no picker yet.
+    assert "Show stations" not in html
+    asked_on_page = get(waiting, "/", asked)
+    assert asked_on_page.status_code == 404
+    assert "Bakerloo one" not in asked_on_page.text
+    # Once its first day is in, the line joins.
+    conn.execute(
+        "insert into load_run (line_id, london_date, day_kind, is_strike, passes,"
+        " status_intervals, poll_gaps, source_commit)"
+        " values ('bakerloo', '2026-12-10', 'weekday', false, 0, 0, 0, 'test')"
+    )
+    assert get(waiting, "/lines/bakerloo/stations").status_code == 200
+    assert [line["id"] for line in get(waiting, "/lines").json()["lines"]] == [
+        "bakerloo",
+        "central",
+    ]

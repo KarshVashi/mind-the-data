@@ -18,8 +18,10 @@ CHECKER_LINES = (
 
 # Shown on the page and answered by the API. A loaded line joins once its own
 # check against TfL's incident reports is written up in docs/data-quality
-# (ADR-023); LATE_SHOWN_LINES overrides this, for a local look at every line.
-SHOWN_LINES = ("central",)
+# (ADR-023): the Central and the four that passed. The Piccadilly stays loaded
+# but hidden until its Uxbridge branch is explained. LATE_SHOWN_LINES overrides
+# this, for a local look at every line.
+SHOWN_LINES = ("central", "bakerloo", "jubilee", "northern", "victoria")
 
 # Possible, but each needs its own check against TfL's incident reports first
 # (docs/data-quality/2026-12-26-late-trip-checker.md) before it is loaded.

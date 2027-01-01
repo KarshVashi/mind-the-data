@@ -807,3 +807,19 @@ def test_lines_lists_only_lines_with_a_day_loaded_and_shown(conn: Conn) -> None:
     )
     assert [line.line_id for line in lines(conn)] == [LINE, "jubilee"]
     assert [line.line_id for line in lines(conn, {"jubilee"})] == ["jubilee"]
+
+
+def test_a_line_with_no_day_loaded_is_unknown_once_shown_is_given(conn: Conn) -> None:
+    from mtd_late.lookup import line_info
+
+    conn.execute("insert into line values ('jubilee', 'Jubilee', 'tube', 15)")
+    assert line_info(conn, "jubilee").name == "Jubilee"
+    with pytest.raises(Refused) as refused:
+        line_info(conn, "jubilee", {"jubilee"})
+    assert refused.value.code == "unknown_line"
+    conn.execute(
+        "insert into load_run (line_id, london_date, day_kind, is_strike, passes,"
+        " status_intervals, poll_gaps, source_commit)"
+        " values ('jubilee', '2026-12-10', 'weekday', false, 0, 0, 0, 'test')"
+    )
+    assert line_info(conn, "jubilee", {"jubilee"}).name == "Jubilee"
