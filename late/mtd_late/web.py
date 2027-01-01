@@ -101,6 +101,15 @@ def utc_now() -> datetime:
 
 
 class Database:
+    """The store, read one short read-only transaction at a time.
+
+    reading() blocks its thread: it may wait up to LATE_DB_WAIT_SECONDS for a
+    slot, then connects with a blocking driver. Sync routes run in the thread
+    pool, which is fine. Async code, such as a tool handler, must call it
+    through starlette.concurrency.run_in_threadpool (or anyio.to_thread.run_sync),
+    never on the event loop, or every request stalls behind it, /live included.
+    """
+
     def __init__(
         self,
         conninfo: str | None,
