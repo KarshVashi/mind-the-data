@@ -18,7 +18,9 @@ size bound, and an entry goes once its bucket would be full again.
 """
 
 import hashlib
+import ipaddress
 import json
+import logging
 import math
 import os
 import secrets
@@ -38,10 +40,15 @@ ASGIApp = Callable[[Scope, Receive, Send], Any]
 Clock = Callable[[], float]
 
 TOO_MANY = "You have asked a lot of questions in a short time. Wait a minute, then try again."
-BUSY = "The checker is busy just now. Try again in a minute."
+BUSY = "The checker is busy just now. Try again in a few seconds."
+# Seconds a client is asked to wait when the service, not the client, is at its
+# limit: a full set of slots clears in a few seconds.
+BUSY_SECONDS = 5
 # How a client's address is found, in order. See D82 for which a client can forge.
 DEFAULT_ADDRESS_HEADERS = ("cf-connecting-ip", "true-client-ip", "x-forwarded-for")
 PEER = "peer"
+
+log = logging.getLogger(__name__)
 
 
 class Busy(Exception):
@@ -61,6 +68,8 @@ class Cost:
 FREE = Cost("free", tokens=0, reads_database=False)
 PAGE = Cost("page", html=True)
 API = Cost("api")
+# The most any kind of request costs: a burst must hold at least this much.
+MOST_TOKENS = 1.0
 
 
 @dataclass(frozen=True)
@@ -80,17 +89,28 @@ class Settings:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
+        """The settings, with the default for any value that is missing or not allowed.
+
+        A mistyped value must not stop the service starting, or turn a limit
+        into a lock-out: a burst below 1 could never pay for one request and a
+        rate of 0 never refills. So a bad value is logged by name and the
+        default is used; LATE_LIMITS=0 is the only way to switch limits off.
+        """
         env = os.environ if environ is None else environ
         base = cls()
 
-        def number(name: str, default: float) -> float:
+        def number(name: str, default: float, *, least: float = 0, above: bool = False) -> float:
             text = env.get(name, "").strip()
             if not text:
                 return default
-            value = float(text)
-            if not math.isfinite(value) or value < 0:
-                raise ValueError(f"{name} must be a number of 0 or more")
-            return value
+            try:
+                value = float(text)
+            except ValueError:
+                value = math.nan
+            if math.isfinite(value) and (value > least if above else value >= least):
+                return value
+            log.warning(json.dumps({"event": "bad_setting", "setting": name, "used": default}))
+            return default
 
         headers = tuple(
             h.strip().lower() for h in env.get("LATE_CLIENT_ADDRESS_HEADERS", "").split(",")
@@ -98,14 +118,18 @@ class Settings:
         switch = env.get("LATE_LIMITS", "").strip().lower()
         return cls(
             enabled=switch not in {"0", "off", "false", "no"},
-            client_burst=number("LATE_LIMIT_CLIENT_BURST", base.client_burst),
-            client_per_minute=number("LATE_LIMIT_CLIENT_PER_MINUTE", base.client_per_minute),
-            global_burst=number("LATE_LIMIT_GLOBAL_BURST", base.global_burst),
-            global_per_second=number("LATE_LIMIT_GLOBAL_PER_SECOND", base.global_per_second),
-            in_flight=max(1, int(number("LATE_LIMIT_IN_FLIGHT", base.in_flight))),
-            db_slots=max(1, int(number("LATE_DB_SLOTS", base.db_slots))),
+            client_burst=number("LATE_LIMIT_CLIENT_BURST", base.client_burst, least=MOST_TOKENS),
+            client_per_minute=number(
+                "LATE_LIMIT_CLIENT_PER_MINUTE", base.client_per_minute, above=True
+            ),
+            global_burst=number("LATE_LIMIT_GLOBAL_BURST", base.global_burst, least=MOST_TOKENS),
+            global_per_second=number(
+                "LATE_LIMIT_GLOBAL_PER_SECOND", base.global_per_second, above=True
+            ),
+            in_flight=int(number("LATE_LIMIT_IN_FLIGHT", base.in_flight, least=1)),
+            db_slots=int(number("LATE_DB_SLOTS", base.db_slots, least=1)),
             db_wait_seconds=number("LATE_DB_WAIT_SECONDS", base.db_wait_seconds),
-            clients=max(1, int(number("LATE_LIMIT_CLIENTS", base.clients))),
+            clients=int(number("LATE_LIMIT_CLIENTS", base.clients, least=1)),
             address_headers=tuple(h for h in headers if h) or base.address_headers,
         )
 
@@ -173,7 +197,9 @@ class ClientBuckets:
         return math.inf if self.per_second <= 0 else self.burst / self.per_second
 
     def key(self, address: str) -> bytes:
-        return hashlib.blake2b(address.encode(), key=self._salt, digest_size=16).digest()
+        return hashlib.blake2b(
+            client_key(address).encode(), key=self._salt, digest_size=16
+        ).digest()
 
     def __len__(self) -> int:
         return len(self._table)
@@ -253,6 +279,26 @@ def client_address(
     return peer or "unknown", PEER
 
 
+def client_key(address: str) -> str:
+    """The form of an address that one client is counted under.
+
+    An IPv6 subscriber is given at least a /64, so one host could take a fresh
+    address, and a fresh bucket, for every request: count the /64 as one
+    client. An IPv4-mapped IPv6 address is its IPv4 address, and every way of
+    writing one address counts as one. Anything that is not an address is
+    counted as given.
+    """
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.ipv4_mapped is not None:
+            return str(parsed.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{parsed}/64", strict=False))
+    return str(parsed)
+
+
 def _headers(scope: Scope) -> dict[str, str]:
     found: dict[str, str] = {}
     for raw_name, raw_value in scope.get("headers", ()):
@@ -301,6 +347,13 @@ class Limiter:
             self.clients.give_back(address, cost.tokens)
             return "everyone", wait
         return None
+
+    def give_back(self, address: str, cost: Cost) -> None:
+        """Return what admit took, when a later layer refused the request."""
+        if not self.settings.enabled or cost.tokens <= 0:
+            return
+        self.clients.give_back(address, cost.tokens)
+        self.everyone.give_back(cost.tokens)
 
     def enter(self) -> bool:
         with self._lock:
@@ -366,8 +419,10 @@ class LimitMiddleware:
             await self.app(scope, receive, send)
             return
         if not self.limiter.enter():
+            # As for the global bucket: the refusal is the service's, so give back what was taken.
+            self.limiter.give_back(address, cost)
             state["limited"] = "in_flight"
-            await self._refuse(send, cost, 503, BUSY, self.limiter.settings.db_wait_seconds)
+            await self._refuse(send, cost, 503, BUSY, BUSY_SECONDS)
             return
         try:
             await self.app(scope, receive, send)

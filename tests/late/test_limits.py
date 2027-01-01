@@ -1,12 +1,13 @@
 """Rate limits and the cap on database work (D82): the plain objects, then the service.
 
-Time is a fake clock, and every wait for a database slot is zero, so nothing
-here sleeps. The service tests need no database: every limit applies before one
+Time is a fake clock, and a wait for a database slot is zero or ends as soon
+as another thread lets go, so nothing here sleeps. The service tests need no database: every limit applies before one
 is reached.
 """
 
 import asyncio
 import json
+import threading
 
 import httpx
 import pytest
@@ -19,6 +20,7 @@ from starlette.routing import Route
 from mtd_late.limits import (
     API,
     BUSY,
+    BUSY_SECONDS,
     DEFAULT_ADDRESS_HEADERS,
     FREE,
     PAGE,
@@ -33,9 +35,10 @@ from mtd_late.limits import (
     TokenBucket,
     classify,
     client_address,
+    client_key,
     retry_after,
 )
-from mtd_late.web import BUSY_SECONDS, WAKE_SECONDS, create_app
+from mtd_late.web import WAKE_SECONDS, create_app
 
 
 class Clock:
@@ -123,6 +126,34 @@ def test_addresses_are_kept_only_as_hashes_with_a_key_per_process() -> None:
     assert one.key("203.0.113.7") != two.key("203.0.113.7")
     assert b"203.0.113.7" not in one.key("203.0.113.7")
     assert all(len(key) == 16 for key in one._table)
+
+
+@pytest.mark.parametrize(
+    ("address", "key"),
+    [
+        ("198.51.100.7", "198.51.100.7"),
+        ("2001:db8:1:2::1", "2001:db8:1:2::/64"),
+        ("2001:DB8:1:2:ffff:0:0:9", "2001:db8:1:2::/64"),
+        ("::ffff:198.51.100.7", "198.51.100.7"),
+        ("unknown", "unknown"),
+        ("not an address", "not an address"),
+    ],
+)
+def test_a_client_is_counted_by_its_address_or_its_ipv6_64(address: str, key: str) -> None:
+    assert client_key(address) == key
+
+
+def test_addresses_in_one_ipv6_64_share_a_bucket() -> None:
+    buckets = ClientBuckets(2, 0, clock=Clock())
+    assert buckets.take("2001:db8::0") == 0
+    assert buckets.take("2001:db8::1") == 0
+    assert buckets.take("2001:DB8:0::2") > 0
+    assert len(buckets) == 1
+    # The next /64 is another client, and so is an IPv4 client.
+    assert buckets.take("2001:db8:0:1::1") == 0
+    assert buckets.take("::ffff:198.51.100.7") == 0
+    assert buckets.take("198.51.100.7") == 0
+    assert buckets.take("198.51.100.7") > 0
 
 
 def test_a_global_bucket() -> None:
@@ -224,6 +255,34 @@ def test_slots_refuse_without_waiting_once_all_are_taken() -> None:
         pass
 
 
+def test_a_waiting_read_gets_the_slot_once_another_lets_it_go() -> None:
+    slots = Slots(1, wait_seconds=5)
+    assert slots.acquire()
+    waiting, result = threading.Event(), []
+
+    def wait_for_slot() -> None:
+        waiting.set()
+        result.append(slots.acquire())
+
+    thread = threading.Thread(target=wait_for_slot)
+    thread.start()
+    waiting.wait()
+    slots.release()
+    thread.join(timeout=5)
+    assert result == [True]
+    slots.release()
+
+
+def test_a_waiting_read_gives_up_after_its_wait() -> None:
+    slots = Slots(1, wait_seconds=0.01)
+    assert slots.acquire()
+    assert not slots.acquire()
+    with pytest.raises(Busy), slots.hold():
+        pass
+    slots.release()
+    assert slots.acquire()
+
+
 def test_in_flight_requests_are_capped() -> None:
     limiter = Limiter(Settings(in_flight=2))
     assert (limiter.enter(), limiter.enter(), limiter.enter()) == (True, True, False)
@@ -272,10 +331,56 @@ def test_settings_come_from_the_environment() -> None:
     )
 
 
-@pytest.mark.parametrize("value", ["-1", "many", "nan"])
-def test_a_bad_setting_stops_the_service_starting(value: str) -> None:
-    with pytest.raises(ValueError):
-        Settings.from_env({"LATE_LIMIT_CLIENT_BURST": value})
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("LATE_LIMIT_CLIENT_BURST", "-1"),
+        ("LATE_LIMIT_CLIENT_BURST", "many"),
+        ("LATE_LIMIT_CLIENT_BURST", "nan"),
+        ("LATE_LIMIT_CLIENT_BURST", "inf"),
+        # A burst that cannot pay for one request, or a rate that never
+        # refills, would lock people out rather than switch the limit off.
+        ("LATE_LIMIT_CLIENT_BURST", "0"),
+        ("LATE_LIMIT_CLIENT_BURST", "0.5"),
+        ("LATE_LIMIT_CLIENT_PER_MINUTE", "0"),
+        ("LATE_LIMIT_GLOBAL_BURST", "0"),
+        ("LATE_LIMIT_GLOBAL_PER_SECOND", "0"),
+        ("LATE_LIMIT_IN_FLIGHT", "0"),
+        ("LATE_DB_SLOTS", "0"),
+        ("LATE_LIMIT_CLIENTS", "0"),
+        ("LATE_DB_WAIT_SECONDS", "-3"),
+    ],
+)
+def test_a_bad_setting_falls_back_to_its_default_and_says_so(
+    name: str, value: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING", logger="mtd_late.limits"):
+        settings = Settings.from_env({name: value})
+    assert settings == Settings()
+    (line,) = [r.message for r in caplog.records if r.name == "mtd_late.limits"]
+    assert json.loads(line)["setting"] == name
+
+
+def test_the_smallest_allowed_settings_are_taken() -> None:
+    settings = Settings.from_env(
+        {
+            "LATE_LIMIT_CLIENT_BURST": "1",
+            "LATE_LIMIT_CLIENT_PER_MINUTE": "0.1",
+            "LATE_LIMIT_GLOBAL_BURST": "1",
+            "LATE_LIMIT_GLOBAL_PER_SECOND": "0.01",
+            "LATE_DB_WAIT_SECONDS": "0",
+        }
+    )
+    assert (settings.client_burst, settings.client_per_minute) == (1, 0.1)
+    assert (settings.global_burst, settings.global_per_second) == (1, 0.01)
+    assert settings.db_wait_seconds == 0
+
+
+def test_a_bad_setting_still_lets_the_service_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LATE_LIMIT_CLIENT_BURST", "thirty")
+    app = create_app(None, retry_delay=0, sleep=lambda _: None)
+    assert app.state.limiter.settings.client_burst == Settings().client_burst
+    assert send(app, "/live")[0].status_code == 200
 
 
 def test_paths_are_costed_by_rule_then_as_the_page_or_the_api() -> None:
@@ -413,9 +518,20 @@ def test_too_many_requests_in_flight_says_503_busy(caplog: pytest.LogCaptureFixt
     with caplog.at_level("INFO", logger="mtd_late.web"):
         (response,) = send(app, "/lines")
     assert response.status_code == 503
-    assert response.json()["detail"]["code"] == "busy"
+    assert response.json() == {"detail": {"code": "busy", "message": BUSY}}
+    assert response.headers["retry-after"] == str(BUSY_SECONDS)
     (line,) = [r.message for r in caplog.records if r.name == "mtd_late.web"]
     assert json.loads(line)["limited"] == "in_flight"
+
+
+def test_a_refusal_for_too_much_in_flight_costs_the_client_nothing() -> None:
+    app = limited_app(client_burst=1, global_burst=1, global_per_second=0, in_flight=1)
+    limiter = app.state.limiter
+    limiter.enter()
+    assert send(app, "/lines")[0].json()["detail"]["code"] == "busy"
+    limiter.leave()
+    # Neither the client's one token nor everyone's one token was spent.
+    assert limiter.admit("127.0.0.1", API) is None
 
 
 def take_every_slot(app: FastAPI) -> None:

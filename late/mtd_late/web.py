@@ -27,7 +27,7 @@ from psycopg.rows import TupleRow
 from starlette.middleware.base import RequestResponseEndpoint
 
 from mtd_late.causes import SHOW_REFUND_OUTLOOK
-from mtd_late.limits import BUSY, Limiter, LimitMiddleware, Settings, Slots
+from mtd_late.limits import BUSY, BUSY_SECONDS, Limiter, LimitMiddleware, Settings, Slots
 from mtd_late.lines import CHECKER_LINES, SHOWN_LINES
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
 from mtd_late.lookup import (
@@ -66,10 +66,10 @@ BRIEF = {"Cache-Control": "public, max-age=300"}
 UNAVAILABLE = (
     "The checker cannot reach its database just now. It may be waking up: try again in a minute."
 )
-# Seconds a client is asked to wait after a 503: the free database takes
-# about this long to wake, while a full set of slots clears in a few seconds.
+# Seconds a client is asked to wait when the database cannot be reached: the
+# free database takes about this long to wake. A "busy" 503 asks for
+# BUSY_SECONDS, since a full set of slots clears in a few seconds.
 WAKE_SECONDS = 30
-BUSY_SECONDS = 5
 # Never limited: the host's health check and the keep-awake pings ask for
 # /live, the style sheet and picture are fixed bytes, and browsers ask for a
 # favicon on their own (a 404 that reads nothing).
