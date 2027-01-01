@@ -1,7 +1,7 @@
 # ADR-023: The late-trip checker on every line it can answer for, with the cause TfL gave
 
 Date: 2026-12-29
-Status: proposed
+Status: proposed; showing Bakerloo, Jubilee, Northern and Victoria accepted 2027-01-01 (see Consequences). The cause reading and the refund outlook are not accepted.
 
 ## Context
 

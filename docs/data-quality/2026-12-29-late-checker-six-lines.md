@@ -49,7 +49,6 @@ The local copy was loaded through the dev Athena workgroup reading the prod data
 ## What it shows
 
 - **Jubilee, Northern and Victoria** pass apart from the Christmas timetables: no other Yes at ordinary times. Victoria gives few Yes answers at all (2 of 929 disrupted), because few of its disruptions were long enough.
-- **Update, 2027-01-01:** the four lines that pass were shown that day at the owner's request; the Piccadilly stays hidden.
 - **Bakerloo** passes at about the Central's level: one unexplained Yes of 240 ordinary answers.
 - **Piccadilly should wait.** Seven ordinary-time Yes answers are trips onto the Uxbridge branch, a branch served by fewer trains, where TfL's status showed no Piccadilly service between Rayners Lane and Uxbridge on 12 days between 28 November and 15 December, giving leaf fall as the reason. Whether trains were cut on these days while Good Service showed needs a closer look. Its most common "no cause" text by hours is that leaf-fall closure, which D74's patterns do not read.
 - **The Christmas timetables affected the live Central page too.** A question about Boxing Day or the night after it was compared with ordinary Saturdays and Sundays, so an early-morning trip then read as late. D81 now answers Not known on Christmas and New Year service days and leaves them out of usual (Special timetable, amended 2026-12-29), which removes these four.
@@ -63,6 +62,6 @@ The local copy was loaded through the dev Athena workgroup reading the prod data
 ## Open decisions
 
 1. Add "leaf fall" to D74's patterns under Flooding and weather. This also changes the league's cause breakdown.
-2. Which lines to show first: Jubilee, Northern, Victoria and Bakerloo pass; Piccadilly waits for the Uxbridge branch to be explained.
+2. Which lines to show first: Jubilee, Northern, Victoria and Bakerloo pass; Piccadilly waits for the Uxbridge branch to be explained. (Decided 2027-01-01: the four were shown at the owner's request and the Piccadilly stays hidden.)
 
 Days with a special timetable were decided on 2026-12-29: Not known, and left out as comparison days (D81).

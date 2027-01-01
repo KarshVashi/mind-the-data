@@ -116,7 +116,7 @@ See [docs/STATUS.md](docs/STATUS.md) for detail.
 ## What's next
 
 - Re-run the measured view's quality gate review now that eight more Tube lines link by vehicle id (D27).
-- Late-trip checker: revisit after a month live, before any second line.
+- Late-trip checker: explain the Piccadilly's Uxbridge branch before showing it; decide on the cause reading and refund outlook (ADR-023).
 - The December cost report, the first month with every-station collection running throughout (November's is in [docs/cost.md](docs/cost.md)).
 - Later: passenger weighting from station entry and exit counts, scaling part suspensions by the affected section, a cause breakdown of disruption reasons, and validation against TfL's own operated-trips figures.
 

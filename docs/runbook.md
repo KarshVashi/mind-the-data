@@ -889,7 +889,7 @@ The image from ADR-023 reads `station_day`, which migration `0002_every_line` ad
 3. **Run `transform-daily` by hand** (Actions, transform-daily, Run workflow). Its load step applies the migration before anything else and logs `late_migrate`. Once that line shows in the step's log, start a manual deploy on Render (Manual Deploy, Deploy latest commit). Until the new image is live, a few minutes, the page says it cannot answer.
 4. **Turn Auto-Deploy back on.**
 5. **Let the store fill.** The load reads newest days first, Central first. Six lines from 17 November is about 250 line-days; if the 20-minute step stops before the oldest, the next run carries on. Until a day is loaded, answers for it say not known.
-6. **Check** `/health` (a date for each of the six lines) and `/lines` (the five shown lines, each once its first day is in; until then only the lines already loaded appear, the Central first).
+6. **Check** `/health` (a date for each of the six lines) and `/lines` (the five shown lines, each once its first day is in; until then only the lines already loaded appear, the load fills the Central first).
 
 The store should come to about 63 MB at 56 days for the six lines (47 MB for 42 days on a local load from the prod tables, 2026-12-29), against Neon's free 0.5 GB.
 
