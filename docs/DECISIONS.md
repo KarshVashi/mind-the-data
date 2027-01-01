@@ -21,7 +21,7 @@ The deadline is 72 hours after the item enters this inbox. Unless a section says
 
 ## Pending
 
-D1, D67, D69, D70, D74 and D75 are open. D81 was settled by the owner on 2026-12-26, D68 on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
+D1, D67, D69, D70, D74, D75 and D82 are open. D81 was settled by the owner on 2026-12-26, D68 on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
 
 ### D67. A single-weekday timetable schedule applies on that weekday only
 
@@ -359,6 +359,51 @@ D1, D67, D69, D70, D74 and D75 are open. D81 was settled by the owner on 2026-12
   - **A mean instead of a median.** Not taken: one suspension in the comparison days would move a mean by several minutes.
   - **Count a comparison day with no train as a very long trip.** Not taken: "usual" is meant to be an ordinary day, and a suspension on a comparison day would otherwise pull it up.
 - **Recommendation:** accept as written. The judgements in it are the 90-minute window (longer turns more suspensions into a very large `late_15`, shorter turns them into `no_train`), the 56-day comparison counted back from today, bank holidays as Sundays, and rounding down.
+
+### D82. Rate limits and a cap on database work for the late-trip checker
+
+- **Entered:** 2027-01-01. **Deadline:** 2027-01-04 12:00 UTC, as a reminder only. **Class:** `never-default` (a security boundary, and the free plans' quotas). Built as recommended below, with every limit adjustable by an environment variable, so the owner can change or switch off any of it without a code change.
+- **The problem**, found by a security review on 2027-01-01: the service had no rate limit of its own, only the query-length caps and the 2-second statement limit. Every request that needs data opens a fresh database connection, and the sync routes run in a thread pool of 40, so a loop over `/trips` could hold dozens of connections at once. That keeps the free Neon database awake and pushes it to scale up, which burns its monthly compute allowance (100 CU-hours, about 400 hours at the smallest size), and it could reach the connection limit. The worst case is a slow or suspended free service, not lost data: the service's user can only read. The `/mcp` endpoint planned next, inside the same app, would bring automated clients that call in bursts.
+- **What is built** (`late/mtd_late/limits.py`, as ASGI middleware in front of every path, mounted applications included):
+  1. **Per client:** a token bucket per client address on every path except `/live`, `/style.css`, `/share.png` and `/favicon.ico`. Over it, **429** with `Retry-After`: a plain JSON message from the API, the page's own "Sorry" card from the page (the page's style sheet, no script, the same content security policy).
+  2. **For everyone, whoever the client says it is:** a global token bucket, and a cap on requests that may reach the database at once. Over either, **503** with `Retry-After` and "The checker is busy just now. Try again in a few seconds." The in-flight cap asks for 5 seconds; the global bucket for the time until its next token, usually 1. Neither refusal spends the client's own allowance or everyone's, since the refusal is the service's.
+  3. **Database slots:** every read takes one of a few slots before it connects (`Database.reading`), waiting at most a few seconds, then 503 with `Retry-After: 5`. Tool code gets the same `Database` and slots from `app.state`, so tools and routes share one cap. A database that cannot be reached now also sends `Retry-After: 30`.
+  - 429 and 503 carry `Cache-Control: no-store`, and every response keeps the security headers. `/live` and the other free paths are async, so they never queue behind database work in the thread pool, and the host's health check and the keep-awake pings are never refused.
+- **Defaults, from how the page is used and the free plans:**
+
+  | Variable | Default | Why |
+  | --- | --- | --- |
+  | `LATE_LIMIT_CLIENT_BURST` | 30 | One question is 1 to 4 limited requests: the page, a line pick once several lines are shown, the question, and sometimes a second reading of a repeated hour. The style sheet, picture and favicon are free. Checking ten commutes in a row is 11 to 40; 30 covers that and most offices sharing one address. |
+  | `LATE_LIMIT_CLIENT_PER_MINUTE` | 12 | One request every 5 seconds once the burst is spent, about 3 questions a minute. A full bucket comes back after 150 seconds idle. A script looping over `/trips` gets 720 an hour at most. |
+  | `LATE_LIMIT_GLOBAL_BURST`, `LATE_LIMIT_GLOBAL_PER_SECOND` | 60, 5 | The free Render service has a tenth of a CPU. This holds a burst from many addresses to what it can serve, far above what people asking questions need. |
+  | `LATE_LIMIT_IN_FLIGHT` | 16 | Requests past the limits that may be inside the app at once, waiting for a slot or reading. Well under the thread pool's 40, so a queue never starves it. |
+  | `LATE_DB_SLOTS` | 4 | A lookup takes about 0.2 s on Render, so 4 connections answer about 20 questions a second, far past real use, against Neon's connection limit of about 100. Few connections keep the compute near its smallest size. |
+  | `LATE_DB_WAIT_SECONDS` | 3 | A queued request waits at most this long for a slot, then gets 503. |
+  | `LATE_LIMIT_CLIENTS` | 10,000 | The size bound of the table of clients: at most a few MB. Past it the client seen longest ago goes. |
+  | `LATE_CLIENT_ADDRESS_HEADERS` | `cf-connecting-ip,true-client-ip,x-forwarded-for` | Where the address is read from, in order (below). |
+  | `LATE_LIMITS` | on | `0` switches off the per-client and global buckets. The in-flight cap and the slots stay. |
+
+  A bucket must hold at least one request (1) and its rate must be above 0; the counts must be at least 1. A value that is not a number, or breaks these, is logged once by name (`"event": "bad_setting"`) and the default is used, so a typo never stops the service starting and a 0 never locks everyone out. `LATE_LIMITS=0` is the only off switch.
+
+- **Client identity and trust.** Render fronts every web service with Cloudflare and its own load balancers (live responses carry `server: cloudflare`, `cf-ray` and `x-render-origin-server: Render`), so the peer the service sees is a proxy. The address is taken from, in order:
+  1. `CF-Connecting-IP`, which Cloudflare sets to the address that connected to it ([Cloudflare's request headers](https://developers.cloudflare.com/fundamentals/reference/http-request-headers/)). Render's own guide recommends it for public services ([Render, PocketBase guide](https://render.com/articles/host-pocketbase-on-render)). Forged only by a request that does not pass through Cloudflare, such as one over Render's private network; this service has no such callers.
+  2. `True-Client-IP`, the same value under another name. Cloudflare adds it only on Enterprise plans when switched on, and otherwise a client-sent one may pass through, so it is used only if the first is missing.
+  3. The first entry of `X-Forwarded-For`. Render's guide says to read it ([Render, DDoS article](https://render.com/articles/how-render-handles-ddos-attacks)), but Cloudflare and Render append to it, so a client that sends its own controls the first entry ([Render feedback thread](https://feedback.render.com/features/p/send-the-correct-xforwardedfor)). Forgeable by anyone.
+  4. The peer address, the proxy's on Render, the real client's when run without one.
+
+  An IPv6 address is counted by its /64, the smallest block one subscriber is usually given, so one host cannot take a fresh bucket for every request by moving through its own addresses. An IPv4-mapped IPv6 address counts as the IPv4 address, and each way of writing an address counts as one. Today `late.karshvashi.com` has no AAAA record, so clients reach it over IPv4; this is for the day it gains one. People behind one IPv6 /64, a household or a small office, share one allowance, as they already do behind one IPv4 address.
+
+  A forged address only buys a fresh per-client bucket. It cannot get past the global bucket, the in-flight cap or the slots, which do not depend on the address. Filling the client table with made-up addresses only pushes out the oldest entries, which then start again with a full bucket. The request log records which source was used (`client_source`, a header name or `peer`), never the address, so the owner can check after a deploy that live traffic shows `cf-connecting-ip`.
+- **Privacy.** ADR-022's promise holds: the logs hold no address and no question. Addresses are hashed (BLAKE2b, 16 bytes) with a key drawn at random when the process starts, the hashes live only in memory, and an entry goes once its bucket would be full again (150 seconds idle by default) or when the table is full. A restart forgets them all; nothing is written anywhere.
+- **Connections: capped per-request connections, not a pool.** Kept one connection per read, with the slot cap in front. A pool would save the connection set-up (tens of milliseconds) but: the free database scales to zero after 5 idle minutes, so pooled connections die with it and every first request after a quiet spell would meet a dead one and need a retry path; a warm pool's periodic checks would keep the compute awake and spend the allowance the limits are meant to save; and `psycopg_pool` would be a new dependency in the image. The cap gives the one thing a pool would add here, a bound on connections, without those costs.
+- **Costs for the planned `/mcp` mount.** `LimitMiddleware` takes rules of path prefix and `Cost` (tokens per request, whether it reaches the database, whether refusals are a page). The mount can be given its own cost, for example more tokens a call. For a long-lived stream, give it `reads_database=False`, so it does not hold an in-flight place for the stream's life; each tool read still takes a database slot. `Database.reading` blocks its thread (the wait for a slot, then a blocking connect), so async tool code must call it through `starlette.concurrency.run_in_threadpool` or `anyio.to_thread.run_sync`, never on the event loop, or every request stalls behind it, `/live` included.
+- **Alternatives considered:**
+  - **Rules at the owner's own Cloudflare zone** (rate limiting rules on `late.karshvashi.com`, with the record proxied). Not taken now: it needs the owner's account and the record proxied through the owner's zone, in front of Render's own edge. It stays the better answer to a real flood, since it stops traffic before it reaches the free service; the runbook says how.
+  - **A paid plan** (Render's always-on instance, Neon's paid compute). Not taken: money, and it raises the ceiling without limiting anyone.
+  - **A shared store for the buckets** (Redis or the database). Not needed: the service runs as one process, and keeping the buckets in memory is what keeps addresses out of any store.
+  - **A connection pool.** Above.
+  - **Only per-client limits.** Not enough: any header can be forged somewhere, and a spread of addresses gets past a per-client limit.
+- **Recommendation:** accept as built, with the defaults above.
 
 ## Settled on 2026-12-02, with the detail
 

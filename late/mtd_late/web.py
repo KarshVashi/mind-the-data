@@ -4,6 +4,10 @@ It reads one small database through a read-only user, in read-only
 transactions with a 2-second statement limit, and has no AWS access at all
 (ADR-022). It logs one JSON line per request, with no IP address and no
 question.
+
+Every path that can reach the database is rate limited per client and for
+everyone, and database work is capped at a few connections at once (D82,
+mtd_late.limits). Client addresses are only hashed in memory, never stored.
 """
 
 import json
@@ -23,6 +27,7 @@ from psycopg.rows import TupleRow
 from starlette.middleware.base import RequestResponseEndpoint
 
 from mtd_late.causes import SHOW_REFUND_OUTLOOK
+from mtd_late.limits import BUSY, BUSY_SECONDS, Limiter, LimitMiddleware, Settings, Slots
 from mtd_late.lines import CHECKER_LINES, SHOWN_LINES
 from mtd_late.londontime import AskedTimeError, london, parse_asked_at
 from mtd_late.lookup import (
@@ -61,10 +66,34 @@ BRIEF = {"Cache-Control": "public, max-age=300"}
 UNAVAILABLE = (
     "The checker cannot reach its database just now. It may be waking up: try again in a minute."
 )
+# Seconds a client is asked to wait when the database cannot be reached: the
+# free database takes about this long to wake. A "busy" 503 asks for
+# BUSY_SECONDS, since a full set of slots clears in a few seconds.
+WAKE_SECONDS = 30
+# Never limited: the host's health check and the keep-awake pings ask for
+# /live, the style sheet and picture are fixed bytes, and browsers ask for a
+# favicon on their own (a 404 that reads nothing).
+FREE_PATHS = ("/live", "/style.css", SHARE_IMAGE, "/favicon.ico")
 
 
 class Unavailable(Exception):
     """The database cannot be reached or did not answer in time."""
+
+
+class TooBusy(Unavailable):
+    """Every database slot stayed taken for the whole wait (D82)."""
+
+
+def _down(exc: Unavailable) -> tuple[str, str, dict[str, str]]:
+    """The code, message and headers of a 503 for this failure."""
+    if isinstance(exc, TooBusy):
+        return "busy", BUSY, {**NO_STORE, "Retry-After": str(BUSY_SECONDS)}
+    return "unavailable", UNAVAILABLE, {**NO_STORE, "Retry-After": str(WAKE_SECONDS)}
+
+
+def _down_json(exc: Unavailable) -> JSONResponse:
+    code, text, headers = _down(exc)
+    return JSONResponse({"detail": {"code": code, "message": text}}, 503, headers)
 
 
 def utc_now() -> datetime:
@@ -72,16 +101,28 @@ def utc_now() -> datetime:
 
 
 class Database:
+    """The store, read one short read-only transaction at a time.
+
+    reading() blocks its thread: it may wait up to LATE_DB_WAIT_SECONDS for a
+    slot, then connects with a blocking driver. Sync routes run in the thread
+    pool, which is fine. Async code, such as a tool handler, must call it
+    through starlette.concurrency.run_in_threadpool (or anyio.to_thread.run_sync),
+    never on the event loop, or every request stalls behind it, /live included.
+    """
+
     def __init__(
         self,
         conninfo: str | None,
         *,
         retry_delay: float = 1.0,
         sleep: Callable[[float], None] = time.sleep,
+        slots: Slots | None = None,
     ) -> None:
         self.conninfo = conninfo
         self.retry_delay = retry_delay
         self.sleep = sleep
+        # Shared by every reader, routes and tools alike, so connections stay few.
+        self.slots = Slots() if slots is None else slots
 
     def _connect(self) -> Conn:
         if not self.conninfo:
@@ -101,16 +142,21 @@ class Database:
 
     @contextmanager
     def reading(self) -> Iterator[Conn]:
-        conn = self._connect()
+        if not self.slots.acquire():
+            raise TooBusy("every database slot is taken")
         try:
-            with conn.transaction():
-                conn.execute("set transaction read only")
-                conn.execute(f"set local statement_timeout = '{STATEMENT_TIMEOUT}'")
-                yield conn
-        except psycopg.Error as exc:
-            raise Unavailable(type(exc).__name__) from exc
+            conn = self._connect()
+            try:
+                with conn.transaction():
+                    conn.execute("set transaction read only")
+                    conn.execute(f"set local statement_timeout = '{STATEMENT_TIMEOUT}'")
+                    yield conn
+            except psycopg.Error as exc:
+                raise Unavailable(type(exc).__name__) from exc
+            finally:
+                conn.close()
         finally:
-            conn.close()
+            self.slots.release()
 
 
 def _iso(moment: datetime | None) -> str | None:
@@ -250,8 +296,10 @@ def create_app(
     sleep: Callable[[float], None] = time.sleep,
     shown: Collection[str] | None = None,
     outlook: bool | None = None,
+    limiter: Limiter | None = None,
 ) -> FastAPI:
-    db = Database(conninfo, retry_delay=retry_delay, sleep=sleep)
+    limiter = Limiter(Settings.from_env()) if limiter is None else limiter
+    db = Database(conninfo, retry_delay=retry_delay, sleep=sleep, slots=limiter.slots)
     shown = shown_lines() if shown is None else frozenset(shown)
     with_outlook = refund_outlook_shown() if outlook is None else outlook
 
@@ -262,6 +310,15 @@ def create_app(
     app = FastAPI(
         title="Was my train really late?", docs_url=None, redoc_url=None, openapi_url=None
     )
+    # For code mounted later (the /mcp tools): the same limits and the same slots.
+    app.state.limiter, app.state.db = limiter, db
+
+    def refused_page(text: str) -> str:
+        return render(now=now(), problem=Problem(text))
+
+    # Added first, so it runs inside the headers and log below: a refusal still
+    # carries the security headers and gets its log line.
+    app.add_middleware(LimitMiddleware, limiter=limiter, free=FREE_PATHS, page=refused_page)
 
     @app.middleware("http")
     async def headers_and_log(request: Request, call_next: RequestResponseEndpoint) -> Response:
@@ -270,6 +327,7 @@ def create_app(
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
         route = request.scope.get("route")
+        state = request.scope.get("state", {})
         log.info(
             json.dumps(
                 {
@@ -277,7 +335,10 @@ def create_app(
                     "route": getattr(route, "path", "unmatched"),
                     "status": response.status_code,
                     "ms": round((time.perf_counter() - started) * 1000),
-                    "verdict": request.scope.get("state", {}).get("verdict"),
+                    "verdict": state.get("verdict"),
+                    # A header name or "peer", never the address itself (D82).
+                    "client_source": state.get("client_source"),
+                    "limited": state.get("limited"),
                 }
             )
         )
@@ -285,8 +346,9 @@ def create_app(
 
     # For the host's health check: the process answers, without waking the
     # database (which may be asleep or out of free compute).
+    # Async, so it never waits behind database work in the thread pool.
     @app.get("/live")
-    def live() -> JSONResponse:
+    async def live() -> JSONResponse:
         return JSONResponse({"status": "ok"}, headers=NO_STORE)
 
     # For people: the database answers, through a user that can only read,
@@ -299,11 +361,15 @@ def create_app(
                 rows = conn.execute(
                     "select line_id, max(london_date) from load_run group by line_id order by 1"
                 ).fetchall()
-        except Unavailable:
+        except Unavailable as exc:
+            code, _, headers = _down(exc)
             return JSONResponse(
-                {"status": "unavailable", "database": "unreachable"},
+                {
+                    "status": "unavailable",
+                    "database": "busy" if code == "busy" else "unreachable",
+                },
                 status_code=503,
-                headers=NO_STORE,
+                headers=headers,
             )
         if more is not False:
             return JSONResponse(
@@ -330,10 +396,8 @@ def create_app(
         try:
             with db.reading() as conn:
                 found = lines(conn, shown)
-        except Unavailable:
-            return JSONResponse(
-                {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
-            )
+        except Unavailable as exc:
+            return _down_json(exc)
         return JSONResponse(
             {
                 "lines": [
@@ -357,10 +421,8 @@ def create_app(
                 found = line_stations(conn, line_id)
         except Refused as exc:
             return _refused(exc)
-        except Unavailable:
-            return JSONResponse(
-                {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
-            )
+        except Unavailable as exc:
+            return _down_json(exc)
         return JSONResponse(
             {"line": line_id, "stations": [_station(s) for s in found]}, headers=SETTLED
         )
@@ -382,10 +444,8 @@ def create_app(
                 result = settled(answer(conn, line, from_id, to, asked_at, now=now(), shown=shown))
         except Refused as exc:
             return _refused(exc)
-        except Unavailable:
-            return JSONResponse(
-                {"detail": {"code": "unavailable", "message": UNAVAILABLE}}, 503, NO_STORE
-            )
+        except Unavailable as exc:
+            return _down_json(exc)
         request.state.verdict = result.verdict
         return JSONResponse(answer_json(result, outlook=with_outlook), headers=_cache_for(result))
 
@@ -435,8 +495,9 @@ def create_app(
                         request.state.verdict = result.verdict
                 elif from_id or to or at:
                     problem = Problem("Pick both stations and a time.")
-        except Unavailable:
-            status, headers, result, problem = 503, NO_STORE, None, Problem(UNAVAILABLE)
+        except Unavailable as exc:
+            _, text, headers = _down(exc)
+            status, result, problem = 503, None, Problem(text)
         if not loaded and problem is None:
             # The first load changes this page, so a cached copy would hide it.
             headers = NO_STORE
@@ -455,13 +516,13 @@ def create_app(
 
     # HEAD too: some link-preview fetchers check the picture before getting it.
     @app.api_route(SHARE_IMAGE, methods=["GET", "HEAD"])
-    def share_image() -> Response:
+    async def share_image() -> Response:
         return Response(
             SHARE_PNG, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"}
         )
 
     @app.get("/style.css")
-    def style() -> Response:
+    async def style() -> Response:
         return Response(
             STYLE, media_type="text/css", headers={"Cache-Control": "public, max-age=86400"}
         )
