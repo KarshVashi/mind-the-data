@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2027-01-01. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67, D69, D70, D74 and D75 are open.
+Updated: 2027-01-01. Every PR updates this page. Decisions waiting on the owner are in [DECISIONS.md](DECISIONS.md): D1, D67, D69, D70, D74, D75 and D82 are open.
 
 ## Where things stand
 
@@ -58,6 +58,7 @@ Updated: 2027-01-01. Every PR updates this page. Decisions waiting on the owner 
 | #89 to #93 | Draft, paused | Review desk for disruption causes; paused by the owner |
 | #105 | Open | Late-trip checker: six lines loaded in a smaller store, status cut by reason, refund outlook built but off (ADR-023, proposed); merge in the runbook's order |
 | #107 | Open | Late-trip checker: show Bakerloo, Jubilee, Northern and Victoria beside the Central (ADR-023); stacked on #105, merge after it |
+| #108 | Open, on #107 | Late-trip checker: rate limits per client and for everyone, and a cap on database connections (D82); merge after #107 |
 
 ## Blockers and pending
 

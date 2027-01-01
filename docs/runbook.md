@@ -919,6 +919,44 @@ The load works out every stored cause again on each run (`causes_changed` in its
 - **Changing a password.** Reset the role's password in Neon, then update `LATE_DATABASE_WRITE_URL` (writer) or Render's `LATE_DATABASE_URL` (reader) and redeploy the service.
 - **Bank holidays.** `late/mtd_late/data/bank_holidays.csv` lists England and Wales bank holidays from gov.uk to the end of 2029. The load logs `late_holidays_run_out` once it loads a day past the list: add the next year's dates from `https://www.gov.uk/bank-holidays.json`.
 
+### Rate limits and abuse
+
+Every path except `/live`, `/style.css`, `/share.png` and `/favicon.ico` is rate limited per client, with a global ceiling and a cap on database work behind it (D82, `late/mtd_late/limits.py`). Over a client's limit the service answers 429; over the global ceiling, or with every database slot taken, 503 ("busy"). Both carry `Retry-After`. `/live` is never limited, so Render's health check and the keep-awake pings are unaffected.
+
+Set these on the Render service (Environment) to change a limit; each takes effect at the next deploy or restart. A value that is not a number of 0 or more stops the service starting, so check the deploy's log after a change.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LATE_LIMIT_CLIENT_BURST` | 30 | requests one client may make at once |
+| `LATE_LIMIT_CLIENT_PER_MINUTE` | 12 | how fast a client's allowance comes back |
+| `LATE_LIMIT_GLOBAL_BURST` | 60 | requests from everyone at once |
+| `LATE_LIMIT_GLOBAL_PER_SECOND` | 5 | how fast everyone's allowance comes back |
+| `LATE_LIMIT_IN_FLIGHT` | 16 | requests inside the app at once, waiting for the database or reading |
+| `LATE_DB_SLOTS` | 4 | database connections at once |
+| `LATE_DB_WAIT_SECONDS` | 3 | longest wait for a database slot |
+| `LATE_LIMIT_CLIENTS` | 10000 | clients remembered at once |
+| `LATE_CLIENT_ADDRESS_HEADERS` | `cf-connecting-ip,true-client-ip,x-forwarded-for` | where the client's address is read from, in order |
+| `LATE_LIMITS` | on | `0` switches off the per-client and global limits; the database cap stays |
+
+**Reading limit events.** Each request's log line (Render, Logs) has `client_source` and `limited`:
+
+- `"limited": "client"`: one client went over its own limit (429). A few now and then is a person in a hurry or an office behind one address.
+- `"limited": "everyone"`: the global ceiling (503). Many clients at once, or one spreading its requests over many addresses.
+- `"limited": "in_flight"`: too many requests were already waiting for the database (503).
+- `"status": 503` with no `limited`: the database was slow, asleep or every slot stayed taken; the page says so.
+
+The log never holds the address. Search the logs for `"limited"` to count refusals.
+
+**Checking where the address comes from, after a deploy.** Open the page once, then find its line in Render's logs. `"client_source": "cf-connecting-ip"` is what is expected. `x-forwarded-for` or `true-client-ip` means Render stopped sending Cloudflare's header: the limits still work, but a client can forge its address and get a fresh allowance (the global ceiling still holds). `peer` means no header came at all, so every visitor shares one allowance: set `LATE_LIMITS=0` at once and look into it.
+
+**Under abuse.**
+
+1. Look at the logs: which routes, and whether the refusals are `client` (one address) or `everyone` (many).
+2. One address: nothing to do, the per-client limit holds it. Lower `LATE_LIMIT_CLIENT_PER_MINUTE` if it still costs too much.
+3. Many addresses: lower `LATE_LIMIT_GLOBAL_PER_SECOND` and `LATE_DB_SLOTS` (to 2, say). People may see "busy" for a while, but the database stays small.
+4. Watch Neon's compute use (Neon console, Monitoring). If the month's allowance is at risk, suspend the Render service (Switching it off, below) until the traffic stops: the page goes down, but nothing is lost.
+5. For a sustained flood, the lasting answer is at the edge, before traffic reaches the free service: proxy `late.karshvashi.com` through your own Cloudflare zone and add a rate limiting rule there (D82, alternatives). That is a change to your Cloudflare account, so it is yours to make.
+
 ### Switching it off
 
 Suspend the Render service, then delete the `LATE_DATABASE_WRITE_URL` secret: the load step then skips with a notice. Deleting the Neon project removes the data; everything in it can be loaded again from prod.
