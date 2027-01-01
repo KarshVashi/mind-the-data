@@ -47,3 +47,4 @@ What gets easier, what gets harder, what to revisit and when.
 | 018 to 021 | Reserved by draft pull requests that are paused | |
 | [022](022-late-trip-checker.md) | A small read-only public service to check whether a trip was late (amends PLAN section 1) | accepted |
 | [023](023-late-checker-every-line.md) | The late-trip checker on every line whose trains can be followed, compact station days, and a refund outlook from the cause TfL gave | proposed |
+| [024](024-late-checker-mcp.md) | A read-only MCP server at `/mcp` in the late-trip checker, and its JSON API as a documented interface | proposed |

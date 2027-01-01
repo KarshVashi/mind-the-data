@@ -491,6 +491,7 @@ The weights for the status codes the plan names, and the time-band weights, are 
 - **Usual.** The middle (median) of the same measure, from the same London clock time, on the other days of the same kind (weekdays, Saturdays or Sundays, with bank holidays counted as Sundays) among the 56 London days before today. A day counts only if a train made the trip, data was collected all the way, it was not a strike day or a Christmas or New Year day (see below), and the clock time happened exactly once that day. At least 5 such days are needed.
 - **Late by 15 minutes or more** when took minus usual, rounded down to whole minutes, is 15 or more. The page shows took in whole minutes, rounded down, and usual as took less that difference, so its figures add up to the verdict. The answer leads with a word for the question "15 minutes or more longer than usual?": yes, no, unclear (no train seen) or not known, followed by took, usual and the difference, and bars marking 15 minutes over usual. The page's colour follows the word but never replaces it.
 - **What TfL said** at the time is quoted as it was said, and marked where it was not recorded.
+- **The same answer everywhere.** The JSON API (`GET /trips`) and the MCP server at `/mcp` (ADR-024) give the same answers as the page, through the same code, with the same refusals.
 
 **Proposed, not yet shown (ADR-023).** The two items below are built but switched off until ADR-023 is accepted; until then a Yes carries D81's refund note instead.
 
