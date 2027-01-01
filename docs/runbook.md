@@ -889,7 +889,7 @@ The image from ADR-023 reads `station_day`, which migration `0002_every_line` ad
 3. **Run `transform-daily` by hand** (Actions, transform-daily, Run workflow). Its load step applies the migration before anything else and logs `late_migrate`. Once that line shows in the step's log, start a manual deploy on Render (Manual Deploy, Deploy latest commit). Until the new image is live, a few minutes, the page says it cannot answer.
 4. **Turn Auto-Deploy back on.**
 5. **Let the store fill.** The load reads newest days first, Central first. Six lines from 17 November is about 250 line-days; if the 20-minute step stops before the oldest, the next run carries on. Until a day is loaded, answers for it say not known.
-6. **Check** `/health` (a date for each of the six lines) and `/lines` (the Central only).
+6. **Check** `/health` (a date for each of the six lines) and `/lines` (the five shown lines, each once its first day is in; until then only the lines already loaded appear, the Central first).
 
 The store should come to about 63 MB at 56 days for the six lines (47 MB for 42 days on a local load from the prod tables, 2026-12-29), against Neon's free 0.5 GB.
 
@@ -902,7 +902,7 @@ If something goes wrong on the way:
 
 ### Showing another line
 
-A loaded line is not on the page until it is in `SHOWN_LINES` (`late/mtd_late/lines.py`). Before adding it, run the incident check of [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md) for that line, add the results to a data-quality page, and keep the line out if its ordinary times give a Yes. The six loaded lines were checked on 2026-12-29 ([data-quality/2026-12-29-late-checker-six-lines.md](data-quality/2026-12-29-late-checker-six-lines.md)). Then add it in a pull request that links the page. To look at every loaded line without showing it, set `LATE_SHOWN_LINES` (comma-separated ids) on a local or preview service only, never on the live one.
+A loaded line is not on the page until it is in `SHOWN_LINES` (`late/mtd_late/lines.py`): today the Central, Bakerloo, Jubilee, Northern and Victoria. It joins the picker, `/lines`, the stations and the trips together, and only once its first day is loaded, so a line added before its first nightly load simply stays off until then. Before adding it, run the incident check of [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md) for that line, add the results to a data-quality page, and keep the line out if its ordinary times give a Yes. The six loaded lines were checked on 2026-12-29 ([data-quality/2026-12-29-late-checker-six-lines.md](data-quality/2026-12-29-late-checker-six-lines.md)); the Piccadilly is the one not shown. Then add it in a pull request that links the page. To hide a line, take it out of `SHOWN_LINES` in a pull request; its days stay loaded, and it answers again when it is put back. To look at every loaded line without showing it, set `LATE_SHOWN_LINES` (comma-separated ids) on a local or preview service only, never on the live one.
 
 ### The refund outlook
 

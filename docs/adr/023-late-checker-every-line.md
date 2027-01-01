@@ -24,7 +24,7 @@ The lookup follows one train from the first station to the second by its vehicle
 
 `late/mtd_late/lines.py` holds the three groups and their reasons; a test keeps them covering every line in `lines.csv`.
 
-Loaded is not shown. The page and the API answer only for the lines in `SHOWN_LINES`, the Central alone until another line passes its own incident check (see Consequences). The `LATE_SHOWN_LINES` setting overrides it, for a local look at every loaded line, and a line is shown only once its first day is loaded.
+Loaded is not shown. The page and the API answer only for the lines in `SHOWN_LINES`: the Central, Bakerloo, Jubilee, Northern and Victoria (see Consequences). The Piccadilly is loaded and hidden. The `LATE_SHOWN_LINES` setting overrides it, for a local look at every loaded line, and a line is shown only once its first day is loaded.
 
 ### One row per station and London day
 
@@ -43,6 +43,7 @@ For a Yes only, the answer adds an outlook: **likely** when every cause named du
 ## Consequences
 
 - **Before any line beyond the Central is shown,** each runs the incident check of 2026-12-26 (disrupted times against ordinary times, and the reasons for Not known), and the results go in a data-quality page. A line whose ordinary times give a Yes stays out. The six loaded lines were checked on 2026-12-29 ([data-quality/2026-12-29-late-checker-six-lines.md](../data-quality/2026-12-29-late-checker-six-lines.md)): Bakerloo, Jubilee, Northern and Victoria pass; the Piccadilly waits for its Uxbridge branch to be explained.
+- **Shown on 2027-01-01.** The owner asked for the four lines that passed to be shown, so `SHOWN_LINES` holds them with the Central and the Piccadilly stays out; merging that pull request (#107) is the owner's acceptance of this part. It does not accept the cause reading or the refund outlook: those stay proposed and off, and a Yes still carries D81's refund note. Between the merge and a line's first nightly load the line stays off the page, `/lines`, the stations and the trips, because a line answers only once one of its days is loaded.
 - **Deploying** needs an order. The new web image reads `station_day`, and the old one reads `pass`, which the migration drops, so whichever goes first, the page cannot answer until the other follows. The runbook's "Moving to the every-line store" keeps that to a few minutes: pause Render's auto-deploy, merge, let the load apply the migration, then deploy the image by hand.
 - **Storage**, measured on a local load from the prod tables on 2026-12-29: 47 MB for six lines over 42 days, about 63 MB at 56 days, against 163 MB for the Central alone before. The runbook records it too.
 - **TfL's status describes the whole line.** A cause named for one section counts for a trip that never went near it; the page says the outlook is a reading.
