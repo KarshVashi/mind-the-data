@@ -1,0 +1,9 @@
+# The only image built from this repository is late/Dockerfile's, so the
+# build context is an allowlist: what that image copies, and nothing else.
+*
+!pyproject.toml
+!uv.lock
+!pg/mtd_pg/
+!late/mtd_late/
+**/__pycache__
+**/*.py[cod]

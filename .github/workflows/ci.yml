@@ -19,7 +19,9 @@ jobs:
   ci:
     name: ci
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The gate takes 7 to 19 minutes depending on the runner, mostly the SQL lint;
+    # at 20 a slow runner was cancelled one step from the end with every check passed.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,9 +51,127 @@ jobs:
           SKIP: ruff-check,ruff-format,mypy,sqlfluff-lint,terraform-fmt
         run: uv run --locked pre-commit run --all-files --show-diff-on-failure
 
+      # Neon runs Postgres 18; the runner image ships 16. PGDG's own script
+      # adds its signed apt repository.
+      - name: Install Postgres 18
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install --yes --no-install-recommends postgresql-18
+
       - name: make check
         env:
+          PG_BIN: /usr/lib/postgresql/18/bin
           # tflint --init downloads the AWS ruleset from GitHub; authenticated
           # requests avoid the anonymous rate limit.
           GITHUB_TOKEN: ${{ github.token }}
         run: make check
+
+  # The late-trip checker's image (ADR-022): it builds, runs as a non-root
+  # user, sets up a fresh database through the read and write users, and
+  # answers /health, the page and /mcp. Nothing is pushed anywhere.
+  late-image:
+    name: late-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: build
+        run: docker build --file late/Dockerfile --tag mtd-late:ci .
+
+      - name: runs as a non-root user
+        run: |
+          uid=$(docker run --rm mtd-late:ci id -u)
+          echo "runs as uid $uid"
+          test "$uid" != "0"
+
+      # Neon runs Postgres 18; the runner image ships 16. PGDG's own script
+      # adds its signed apt repository.
+      - name: Install Postgres 18
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install --yes --no-install-recommends postgresql-18
+
+      # Postgres 18, with a writer that owns the database and a reader for
+      # the service, as in production (docs/runbook.md).
+      - name: database
+        run: |
+          writer=$(openssl rand -hex 24)
+          reader=$(openssl rand -hex 24)
+          echo "::add-mask::$writer"
+          echo "::add-mask::$reader"
+          # The runner's postgresql-common creates no cluster on install, so make
+          # one unless it exists, then start it if it is down.
+          pg_lsclusters --no-header | awk '$1 == 18 && $2 == "main"' | grep -q . || sudo pg_createcluster 18 main
+          sudo pg_ctlcluster 18 main status >/dev/null || sudo pg_ctlcluster 18 main start
+          port=$(pg_lsclusters --no-header | awk '$1 == 18 && $2 == "main" {print $3}')
+          test -n "$port" || { echo "::error title=No Postgres 18 cluster::pg_lsclusters shows no 18/main"; exit 1; }
+          sudo -u postgres psql --port "$port" --quiet -v ON_ERROR_STOP=1 <<SQL
+          create role late_writer login password '$writer';
+          create role late_reader login password '$reader';
+          create database late owner late_writer;
+          SQL
+          {
+            echo "WRITE_URL=postgresql://late_writer:$writer@127.0.0.1:$port/late"
+            echo "READ_URL=postgresql://late_reader:$reader@127.0.0.1:$port/late"
+          } >> "$GITHUB_ENV"
+
+      - name: migrate and grant
+        run: |
+          LATE_DATABASE_URL="$WRITE_URL" docker run --rm --network host --env LATE_DATABASE_URL mtd-late:ci python -m mtd_late migrate
+          LATE_DATABASE_URL="$WRITE_URL" docker run --rm --network host --env LATE_DATABASE_URL mtd-late:ci python -m mtd_late grant-reader --role late_reader
+
+      - name: the reader cannot write
+        run: |
+          # It can connect and read, so the refusals below are about writing.
+          psql "$READ_URL" --quiet --no-psqlrc -v ON_ERROR_STOP=1 -c "select count(*) from load_run"
+          for statement in "insert into load_run (line_id, london_date, day_kind, is_strike, passes, status_intervals, poll_gaps, source_commit) values ('x', '2026-12-01', 'weekday', false, 0, 0, 0, 'x')" "delete from station" "create table mine (id integer)"; do
+            if psql "$READ_URL" --quiet --no-psqlrc -v ON_ERROR_STOP=1 -c "$statement" 2>/dev/null; then
+              echo "::error title=Reader can write::late_reader ran: $statement"
+              exit 1
+            fi
+          done
+          echo "late_reader was refused every write"
+
+      - name: health and page
+        run: |
+          LATE_DATABASE_URL="$READ_URL" docker run --detach --name late --network host --env LATE_DATABASE_URL --env PORT=8000 mtd-late:ci
+          for _ in $(seq 1 30); do
+            if curl --silent --fail --output /dev/null http://127.0.0.1:8000/live; then
+              break
+            fi
+            sleep 1
+          done
+          curl --silent --show-error --fail http://127.0.0.1:8000/health
+          echo
+          curl --silent --show-error --fail --output page.html http://127.0.0.1:8000/
+          grep --quiet "Powered by TfL Open Data" page.html
+
+      # The MCP server at /mcp (ADR-024): initialize, list the tools and call one.
+      # The store is empty, so list_lines answers with no lines.
+      - name: mcp
+        run: |
+          mcp() {
+            curl --silent --show-error --fail http://127.0.0.1:8000/mcp \
+              --header "content-type: application/json" \
+              --header "accept: application/json, text/event-stream" \
+              --header "mcp-protocol-version: 2025-11-25" --data "$1"
+          }
+          mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' | tee init.json
+          echo
+          grep --quiet '"name":"was-my-train-really-late"' init.json
+          mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | tee tools.json
+          echo
+          for tool in list_lines find_stations check_trip; do
+            grep --quiet "\"name\":\"$tool\"" tools.json
+          done
+          mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_lines","arguments":{}}}' | tee call.json
+          echo
+          grep --quiet '"structuredContent":{"lines":\[\]}' call.json
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8000/mcp)" = 405
+
+      - name: service log
+        if: ${{ always() }}
+        run: docker logs late 2>&1 || true

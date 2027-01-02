@@ -21,7 +21,7 @@ The deadline is 72 hours after the item enters this inbox. Unless a section says
 
 ## Pending
 
-D1, D67, D69, D70, D74 and D75 are open. D68 was settled by the owner on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
+D1, D67, D69, D70, D74, D75 and D82 are open. D81 was settled by the owner on 2026-12-26, D68 on 2026-12-03, and D71, D72 and D73 on 2026-12-02; their entries stay below with the detail.
 
 ### D67. A single-weekday timetable schedule applies on that weekday only
 
@@ -226,6 +226,7 @@ D1, D67, D69, D70, D74 and D75 are open. D68 was settled by the owner on 2026-12
 - **Context:** exploratory work toward v2, "What TfL says goes wrong": a weekly league of causes per line and network-wide, read from the status text.
 - **Implemented:** seed `disruption_cause_patterns` (19 causes, a regular expression and a priority each), `int_status_causes` (per disrupted scored minute, the cause) and `rpt_disruption_causes_weekly` (per week, line and cause, plus the network: minutes, share of disrupted minutes, share of suspended minutes). The rule is the cause whose words start earliest in the lower-cased reason; priority only breaks a tie. A reason with no cause words, or none, is "No cause given". Missing, engineering-works and Service Closed minutes are never in it. Both models are tagged `exploratory`, so the prod build leaves them out until this is accepted.
 - **What it claims, and not:** the cause as TfL names it. It is not the root cause: a points failure may be the real reason behind "train cancellations", and TfL names only the first of several. A text such as "train cancellations ... signal failure" counts for the cancellations. It also counts minutes, so a long suspension weighs more than many short delays.
+- **Used by the late-trip checker (ADR-023, proposed):** the checker applies the same rule in Python to each reason TfL gave during a trip, to read a refund outlook. That outlook stays switched off until the owner accepts ADR-023, so nothing from D74 is published there either.
 - **Choices to confirm:** "Suspended" for the suspended share means Suspended plus Part Suspended (Part Suspended is 84% of those minutes in W46); five causes were added to the first 14 (planned service changes, platform screen doors, track inspections, late running, congestion from other lines); a word that is a substring (fire, obstruction, flood) matches anywhere after a word boundary, so "firefighters" counts as fire.
 - **Seed rule:** patterns never contain a backslash, because OpenCSVSerde drops it; `(^|[^a-z])` stands for a word boundary.
 - **Alternatives:** weight causes by severity or time instead of minutes; count incidents (a cause per incident, not per minute); give each text every cause it names, with shares that sum above 100%; classify from the incident's whole run of texts; leave "No cause given" out of the denominator.
@@ -303,6 +304,106 @@ D1, D67, D69, D70, D74 and D75 are open. D68 was settled by the owner on 2026-12
   - **Count a train as dropped whenever it made no pass at X, as the 17 November test did.** Not taken: on this window most of those trains were on X's board (out-of-order passes, no direction).
   - **Drop `listed_not_arriving` from the count.** Open: a train shown far out that then vanishes is still a board failure to a passenger, so it counts. The split is kept so either reading can be taken.
 - **Recommendation:** accept as implemented, as an unpublished check reported beside the Honesty Gap for 18 to 24 November. Look at Turnham Green, Northwick Park and Earl's Court before any station is named in public.
+
+### D81. Was a trip late: what "took", "usual" and the verdicts mean
+
+- **Entered:** 2026-12-25. **Deadline:** 2026-12-28 12:00 UTC, as a reminder only. **Class:** `never-default` (metric semantics and publishing: it decides what a passenger is told about their own trip). **Default:** none. See ADR-022.
+- **Amended 2026-12-29 (owner):** Christmas and New Year times are neither answered nor compared with (Special timetable, below). A recheck of the answers on 2026-12-29 found that Boxing Day and the night after it were being compared with ordinary Saturdays and Sundays, so early trips read as late. Christmas Day itself has no service, so it was never answered as late.
+- **Settled 2026-12-26 (owner):** accepted as written, with the questions from review decided as recommended:
+  - **Trains that turn back:** D81's rule stands (Took, step 2). In the check against TfL's incident reports, the longest delays all match reported suspensions, with no sign of a turned-back train read as one slow ride.
+  - **Strike note:** shown on every day whose strike is `held`, `announced` or `outcome_unknown`, the days left out of usual. It says a strike was called, which is true whether or not it went ahead.
+  - **Late heading:** "Longer than usual by 15 minutes or more", not "Late", since usual is what trains did on other days, not TfL's timetable.
+  - **A No on a strike or disruption day** keeps the No colour. The word answers the time question; TfL's words and the strike note sit under it.
+  - **A bad `late_days` input** to a manual `transform-daily` skips only the late-trip load, with a warning, so the league and station builds still run.
+  - **Before launch:** a check against TfL's incident reports replaces the 10-trip check (ADR-022, Consequences).
+- **The question:** a line, two stations A and B on it with no change between them, and a London time T from 28 days ago up to now.
+- **Pass times are predictions.** `pass_time` in `int_station_vehicle_passes` is the expected arrival at the train's last sighting on the boards, not an observed arrival. It is used as the time the train was at the station for both A and B. The error is about a minute either way. The check before launch (ADR-022) tests the verdicts against TfL's incident reports, not the minutes, so the page says times are estimates to about a minute.
+- **Which pairs:** B must follow A on at least one of the line's ordered routes, in its latest route sequences; the directions in which it does are the trip's directions. Otherwise there is no direct train and the question is refused (422). A pair with an end of the line at either end (`is_terminus` in `dim_line_station_role`) is also refused in the first version: a train ending its run there carries no direction and gets no pass (D65), and a train starting there sits on the board before it leaves, so neither time is reliable. The count in ADR-022 showed the effect on the Victoria line at Walthamstow Central.
+- **Took:**
+  1. A candidate is a pass at A in one of the trip's directions with `pass_time` from T (inclusive) to T + 90 minutes (exclusive).
+  2. Its arrival is the first pass at B by the same `vehicle_id`, in the same direction, after the pass at A and less than 2 hours after it, with no other pass of that vehicle at A in that direction in between. So a vehicle id that comes round again later is not joined to its earlier lap.
+  3. A train that turns back, or takes another branch, before B never passes B in that direction, so it is not a candidate.
+  4. Took is the earliest arrival over all candidates, minus T. It includes the wait on the platform, because a passenger's delay does too.
+- **When the data cannot answer** (each gives `not_known`, with its reason):
+  - **Not loaded:** the London dates of T and of T + 3 hours 30 minutes (90 minutes to leave, 2 hours to arrive) must both be loaded.
+  - **Special timetable** (added 2026-12-29): T falls on a Christmas or New Year service day, from 05:00 on 24 December to 05:00 on 27 December, or from 05:00 on 31 December to 05:00 on 2 January. TfL runs special timetables then: Christmas Eve closes early, Christmas Day has no service, Boxing Day starts late with no Night Tube after it, and New Year's Eve runs all night. An ordinary day is no guide to those times. A service day runs from 05:00 to 05:00, so the small hours after each of these days count with it. The check is on the time asked, or a comparison day's same clock time: a trip that starts just before a period and runs into it still counts. All of 24 December is left out, including the daytime hours when service is near normal, as the safer choice. Easter and the other bank holidays are not covered: TfL runs a Sunday service on them, which the Kinds rule already handles.
+  - **Outside service hours:** T is outside the line's hours in `line_operating_hours.csv` for its London day, counting the previous day's hours past midnight, as `int_line_minute_status` reads them. The seed goes by weekday, so a bank holiday keeps its weekday's hours here.
+  - **Collection gap:** two successful arrivals polls for the line more than 150 seconds apart (`collection_gap_seconds`, as the station views use it), with the time between them overlapping T to the earliest arrival, or T to T + 3 hours 30 minutes when no train arrived.
+- **Usual:** the median of took for the same pair at the same London clock time on comparison days: the other loaded days of the same kind among the 56 London days before today. At least 5 comparison days are needed, or the answer is `not_known`.
+  - A comparison day counts only when a train made the trip within the 90 minutes, no collection gap overlaps its window, it is not a strike day, the time does not fall on a Christmas or New Year service day (above), and the clock time happens exactly once on it (a time in the hour skipped or repeated on a clock-change day drops that day).
+  - **Kinds:** weekday (Monday to Friday), Saturday, Sunday. An England and Wales bank holiday counts as a Sunday, as TfL usually runs a Sunday service on one. The list is gov.uk's, kept with the service.
+  - **Why 56 days before today:** 28 days hold only four Saturdays and four Sundays, so a weekend question could never reach 5 comparison days. Counting back from today rather than from the asked day means any day in the last 28 has 7 other days of its kind to compare with, from one 56-day store. The alternative is a floor of 3 for weekends, which makes the median much less stable.
+  - **Strike days**, left out: dates of a `seed_industrial_action.csv` row for the Tube or for the line whose status is `held`, `announced` or `outcome_unknown`. That is the strikes-excluded league's rule (D60) plus `outcome_unknown`, since a comparison day is better dropped than doubtful.
+- **Longer than usual:** took minus usual, rounded down to whole minutes. The verdict uses the same figure, so the page never shows 15 minutes beside "within 15 minutes".
+- **TfL said:** the line's status and TfL's own words from `int_status_intervals` between T and the arrival (or T + 90 minutes when no train arrived), quoted, in time order. If the status was not recorded for part of that time, the page says so. No cause is named (D74 is unmeasured). ADR-023 (proposed) stores the cause D74's rule gives each reason, but neither the page nor the API shows it until ADR-023 is accepted.
+- **Verdicts, checked in this order:**
+
+  | Order | Verdict | When | What the page says |
+  | --- | --- | --- | --- |
+  | 1 to 3 | `not_known` | not loaded, or a Christmas or New Year special timetable; outside service hours; a collection gap (above) | the reason, in plain words |
+  | 4 | `no_train` | no candidate arrives at B | "We saw no train make this trip in the next 90 minutes" |
+  | 5 | `not_known` | fewer than 5 comparison days | the reason, in plain words |
+  | 6 | `late_15` | took is 15 or more whole minutes longer than usual | "Longer than usual by about N minutes", and the refund note |
+  | 6 | `not_late_15` | otherwise | "Within 15 minutes of usual" |
+
+  `no_train` can still come from a train the boards never showed at A or B (D75) or a broken vehicle link (D27), so its text says what was seen, not that no train ran.
+- **Strike days:** a question about a strike day gets a verdict as normal, and the page adds that TfL does not refund delays caused by strikes.
+- **Time:** T is London time. The service turns it into UTC once, with the IANA `Europe/London` zone, and turns the same clock time into UTC on each comparison day. In the hour that repeats when the clocks go back, it says the time is ambiguous and offers both readings, as times with their UTC offset. A time in the hour skipped in March is refused. Storage stays in UTC. This is London-time logic outside dbt, recorded as an exception in ADR-022.
+- **Refund note** (with `late_15` only): "TfL may refund a Tube trip delayed by 15 minutes or more. It does not refund delays it says were outside its control, such as security alerts, customer incidents and bad weather, or planned works and strikes. Only TfL can decide." With a link to TfL's refunds page. To be checked against TfL's current Conditions of Carriage before launch.
+- **Never:** say a refund is owed, or treat missing data as on time or as late.
+- **Amendment proposed in ADR-023 (2026-12-29, not settled):** with `late_15`, the refund note becomes a refund outlook (likely, unlikely or hard to say), read from the causes TfL's status named during the trip, and a strike day's note moves into it. The rest of D81, including the line above, is unchanged. The outlook is built but switched off (`SHOW_REFUND_OUTLOOK`), so the live page keeps the refund note until the owner accepts ADR-023.
+- **Lines shown (owner, 2027-01-01):** the checker answers for the Central, Bakerloo, Jubilee, Northern and Victoria lines, the four others having passed the incident check of 2026-12-29 (ADR-023). The Piccadilly is loaded and hidden. Nothing else in D81 changes, and the refund outlook above is still not settled.
+- **Alternatives considered:**
+  - **Measure from the train the passenger boarded.** Not possible: Tube timetables carry no trip ids, and the service cannot know which train someone caught.
+  - **Compare with the timetable.** Not taken: the project uses timetables for scheduled headways at a stop, not for run times between stations, and the observed median already includes the normal wait.
+  - **A mean instead of a median.** Not taken: one suspension in the comparison days would move a mean by several minutes.
+  - **Count a comparison day with no train as a very long trip.** Not taken: "usual" is meant to be an ordinary day, and a suspension on a comparison day would otherwise pull it up.
+- **Recommendation:** accept as written. The judgements in it are the 90-minute window (longer turns more suspensions into a very large `late_15`, shorter turns them into `no_train`), the 56-day comparison counted back from today, bank holidays as Sundays, and rounding down.
+
+### D82. Rate limits and a cap on database work for the late-trip checker
+
+- **Entered:** 2027-01-01. **Deadline:** 2027-01-04 12:00 UTC, as a reminder only. **Class:** `never-default` (a security boundary, and the free plans' quotas). Built as recommended below, with every limit adjustable by an environment variable, so the owner can change or switch off any of it without a code change.
+- **The problem**, found by a security review on 2027-01-01: the service had no rate limit of its own, only the query-length caps and the 2-second statement limit. Every request that needs data opens a fresh database connection, and the sync routes run in a thread pool of 40, so a loop over `/trips` could hold dozens of connections at once. That keeps the free Neon database awake and pushes it to scale up, which burns its monthly compute allowance (100 CU-hours, about 400 hours at the smallest size), and it could reach the connection limit. The worst case is a slow or suspended free service, not lost data: the service's user can only read. The `/mcp` endpoint planned next, inside the same app, would bring automated clients that call in bursts.
+- **What is built** (`late/mtd_late/limits.py`, as ASGI middleware in front of every path, mounted applications included):
+  1. **Per client:** a token bucket per client address on every path except `/live`, `/style.css`, `/share.png` and `/favicon.ico`. Over it, **429** with `Retry-After`: a plain JSON message from the API, the page's own "Sorry" card from the page (the page's style sheet, no script, the same content security policy).
+  2. **For everyone, whoever the client says it is:** a global token bucket, and a cap on requests that may reach the database at once. Over either, **503** with `Retry-After` and "The checker is busy just now. Try again in a few seconds." The in-flight cap asks for 5 seconds; the global bucket for the time until its next token, usually 1. Neither refusal spends the client's own allowance or everyone's, since the refusal is the service's.
+  3. **Database slots:** every read takes one of a few slots before it connects (`Database.reading`), waiting at most a few seconds, then 503 with `Retry-After: 5`. Tool code gets the same `Database` and slots from `app.state`, so tools and routes share one cap. A database that cannot be reached now also sends `Retry-After: 30`.
+  - 429 and 503 carry `Cache-Control: no-store`, and every response keeps the security headers. `/live` and the other free paths are async, so they never queue behind database work in the thread pool, and the host's health check and the keep-awake pings are never refused.
+- **Defaults, from how the page is used and the free plans:**
+
+  | Variable | Default | Why |
+  | --- | --- | --- |
+  | `LATE_LIMIT_CLIENT_BURST` | 30 | One question is 1 to 4 limited requests: the page, a line pick once several lines are shown, the question, and sometimes a second reading of a repeated hour. The style sheet, picture and favicon are free. Checking ten commutes in a row is 11 to 40; 30 covers that and most offices sharing one address. |
+  | `LATE_LIMIT_CLIENT_PER_MINUTE` | 12 | One request every 5 seconds once the burst is spent, about 3 questions a minute. A full bucket comes back after 150 seconds idle. A script looping over `/trips` gets 720 an hour at most. |
+  | `LATE_LIMIT_GLOBAL_BURST`, `LATE_LIMIT_GLOBAL_PER_SECOND` | 60, 5 | The free Render service has a tenth of a CPU. This holds a burst from many addresses to what it can serve, far above what people asking questions need. |
+  | `LATE_LIMIT_IN_FLIGHT` | 16 | Requests past the limits that may be inside the app at once, waiting for a slot or reading. Well under the thread pool's 40, so a queue never starves it. |
+  | `LATE_DB_SLOTS` | 4 | A lookup takes about 0.2 s on Render, so 4 connections answer about 20 questions a second, far past real use, against Neon's connection limit of about 100. Few connections keep the compute near its smallest size. |
+  | `LATE_DB_WAIT_SECONDS` | 3 | A queued request waits at most this long for a slot, then gets 503. |
+  | `LATE_LIMIT_CLIENTS` | 10,000 | The size bound of the table of clients: at most a few MB. Past it the client seen longest ago goes. |
+  | `LATE_CLIENT_ADDRESS_HEADERS` | `cf-connecting-ip,true-client-ip,x-forwarded-for` | Where the address is read from, in order (below). |
+  | `LATE_LIMITS` | on | `0` switches off the per-client and global buckets. The in-flight cap and the slots stay. |
+
+  A bucket must hold at least one request (1) and its rate must be above 0; the counts must be at least 1. A value that is not a number, or breaks these, is logged once by name (`"event": "bad_setting"`) and the default is used, so a typo never stops the service starting and a 0 never locks everyone out. `LATE_LIMITS=0` is the only off switch.
+
+- **Client identity and trust.** Render fronts every web service with Cloudflare and its own load balancers (live responses carry `server: cloudflare`, `cf-ray` and `x-render-origin-server: Render`), so the peer the service sees is a proxy. The address is taken from, in order:
+  1. `CF-Connecting-IP`, which Cloudflare sets to the address that connected to it ([Cloudflare's request headers](https://developers.cloudflare.com/fundamentals/reference/http-request-headers/)). Render's own guide recommends it for public services ([Render, PocketBase guide](https://render.com/articles/host-pocketbase-on-render)). Forged only by a request that does not pass through Cloudflare, such as one over Render's private network; this service has no such callers.
+  2. `True-Client-IP`, the same value under another name. Cloudflare adds it only on Enterprise plans when switched on, and otherwise a client-sent one may pass through, so it is used only if the first is missing.
+  3. The first entry of `X-Forwarded-For`. Render's guide says to read it ([Render, DDoS article](https://render.com/articles/how-render-handles-ddos-attacks)), but Cloudflare and Render append to it, so a client that sends its own controls the first entry ([Render feedback thread](https://feedback.render.com/features/p/send-the-correct-xforwardedfor)). Forgeable by anyone.
+  4. The peer address, the proxy's on Render, the real client's when run without one.
+
+  An IPv6 address is counted by its /64, the smallest block one subscriber is usually given, so one host cannot take a fresh bucket for every request by moving through its own addresses. An IPv4-mapped IPv6 address counts as the IPv4 address, and each way of writing an address counts as one. Today `late.karshvashi.com` has no AAAA record, so clients reach it over IPv4; this is for the day it gains one. People behind one IPv6 /64, a household or a small office, share one allowance, as they already do behind one IPv4 address.
+
+  A forged address only buys a fresh per-client bucket. It cannot get past the global bucket, the in-flight cap or the slots, which do not depend on the address. Filling the client table with made-up addresses only pushes out the oldest entries, which then start again with a full bucket. The request log records which source was used (`client_source`, a header name or `peer`), never the address, so the owner can check after a deploy that live traffic shows `cf-connecting-ip`.
+- **Privacy.** ADR-022's promise holds: the logs hold no address and no question. Addresses are hashed (BLAKE2b, 16 bytes) with a key drawn at random when the process starts, the hashes live only in memory, and an entry goes once its bucket would be full again (150 seconds idle by default) or when the table is full. A restart forgets them all; nothing is written anywhere.
+- **Connections: capped per-request connections, not a pool.** Kept one connection per read, with the slot cap in front. A pool would save the connection set-up (tens of milliseconds) but: the free database scales to zero after 5 idle minutes, so pooled connections die with it and every first request after a quiet spell would meet a dead one and need a retry path; a warm pool's periodic checks would keep the compute awake and spend the allowance the limits are meant to save; and `psycopg_pool` would be a new dependency in the image. The cap gives the one thing a pool would add here, a bound on connections, without those costs.
+- **Costs for the planned `/mcp` mount.** `LimitMiddleware` takes rules of path prefix and `Cost` (tokens per request, whether it reaches the database, whether refusals are a page). The mount can be given its own cost, for example more tokens a call. For a long-lived stream, give it `reads_database=False`, so it does not hold an in-flight place for the stream's life; each tool read still takes a database slot. `Database.reading` blocks its thread (the wait for a slot, then a blocking connect), so async tool code must call it through `starlette.concurrency.run_in_threadpool` or `anyio.to_thread.run_sync`, never on the event loop, or every request stalls behind it, `/live` included.
+- **Alternatives considered:**
+  - **Rules at the owner's own Cloudflare zone** (rate limiting rules on `late.karshvashi.com`, with the record proxied). Not taken now: it needs the owner's account and the record proxied through the owner's zone, in front of Render's own edge. It stays the better answer to a real flood, since it stops traffic before it reaches the free service; the runbook says how.
+  - **A paid plan** (Render's always-on instance, Neon's paid compute). Not taken: money, and it raises the ceiling without limiting anyone.
+  - **A shared store for the buckets** (Redis or the database). Not needed: the service runs as one process, and keeping the buckets in memory is what keeps addresses out of any store.
+  - **A connection pool.** Above.
+  - **Only per-client limits.** Not enough: any header can be forged somewhere, and a spread of addresses gets past a per-client limit.
+- **Recommendation:** accept as built, with the defaults above.
 
 ## Settled on 2026-12-02, with the detail
 
@@ -877,6 +978,7 @@ These come from the rest of M6: divisions, the season table, the Recovery Time t
 - **Alternatives:** drop only the strike hours (noon to noon), not whole days; exclude only the lines that ran no service, from TfL's status that day.
 - **Class:** `never-default` (metric semantics, publishing).
 - **Settled 2026-11-15 (owner):** Accepted. The 26 and 27 November and December rows are confirmed as `announced`, and the five January and February 2027 rows are added (ITV, 6 November 2026, corroborated by Time Out and ianVisits).
+- **Updated 2026-12-24:** the 17-18 and 19-20 December and 4-5 and 6-7 January rows are `called_off`. The RMT suspended them after Acas talks (Personnel Today, 16 December 2026); the February 2027 rows stay `announced`.
 
 ### D61. Sensitivity weight sets
 

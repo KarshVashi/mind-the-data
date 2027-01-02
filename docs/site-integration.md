@@ -21,6 +21,8 @@ The rule from PLAN 8 holds throughout: the website only reads the published file
 
 **Build-time fetch from a public R2 custom domain, rebuilt weekly by the Pages deploy hook.** The site's build reads `meta/index.json` and the files it lists, validates them, and renders every page to static HTML. The weekly publish run uploads to R2 and then calls the deploy hook, which starts a fresh production build of the site.
 
+**As built (December 2026):** the site does not fetch at build time yet. It reads a snapshot committed in its own repository (`src/data/tube/snapshot/`), which its `tube-weekly-refresh` workflow (Tuesdays, 06:00 UTC) copies from `data.karshvashi.com` and proposes as a pull request. The deploy hook rebuilds whatever snapshot is on the site's `main`, so a new week appears only once that pull request is merged.
+
 ```
  Mon 06:30 London                                     Cloudflare
  publish-weekly.yml (mind-the-data)
@@ -91,10 +93,12 @@ Live data pages sit under `/tube/`: a short, stable URL for posts (`karshvashi.c
 | `/projects/tube-league-table/` | MDX in the `projects` collection | Case study: what it is, the architecture, the decisions, what the numbers do and do not say. Links to `/tube/`. |
 | `/tube/` | `league/latest.json` | This week's league. The page people land on from a post. |
 | `/tube/weeks/` | `meta/index.json` | Archive: every published week, newest first. |
-| `/tube/weeks/{iso_week}/` | `league/{iso_week}.json` | One week's league, the same layout as `/tube/`, with previous and next links. |
+| `/tube/weeks/{iso_week}/` | `league/{iso_week}.json` | One week's league, the same layout as `/tube/`, with previous and next links and a banner that it is a past week. |
 | `/tube/lines/{line_id}/` | `lines/{line_id}.json` | One line's history. |
 | `/tube/methodology/` | `meta/methodology.json` plus prose | How the numbers are made, the weights, thresholds and open decisions. |
 | Later: `/tube/divisions/`, `/tube/season/`, `/tube/data/` | `divisions/`, `season/`, `open-data/` | M6 and M7, when those files exist. |
+
+Every week keeps its page: a new week never replaces an old one. `/tube/` always leads with the latest complete week, labelled as such. The archive is linked from the bottom of `/tube/` and the site footer, not the main navigation (owner, 2026-12-26). When an archived week is rewritten (D39), its page shows the corrected figures with a short "Updated on {date}" note under the title, never the old and new figures side by side; share cards already posted are not redrawn (owner, 2026-12-27). As of 26 December only `/tube/`, the line pages, the map, the 3D view and the methodology page are built. Past weeks can be reached only through the map's week picker.
 
 ### Wireframes
 

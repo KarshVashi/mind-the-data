@@ -470,6 +470,7 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D74 | Disruption causes as TfL names them, not root causes (not published) | declared (pending) |
 | D75 | Board dropouts: a train seen either side of a station but not at it | station views, not published (pending) |
 | D79 | A timetable that drops weekdays keeps the earlier schedule for them | measured, stations (decided) |
+| [ADR-022](adr/022-late-trip-checker.md), D81 | Late-trip checker: which trips, what took and usual mean, when it cannot say | late-trip checker (decided 2026-12-26) |
 | [ADR-015](adr/015-divisions-seed-from-two-weeks.md), D56 | Divisions seeded from two weeks, provisional | declared, publishing (decided) |
 | D57 | Division size, monthly measure, promotion and relegation | declared, publishing (decided) |
 | D58 | Season table, April to March | declared, publishing (decided) |
@@ -478,6 +479,47 @@ On 15 November 2026 the owner accepted every recommended reading below, so each 
 | D61 | Sensitivity weight sets | declared, publishing (decided) |
 
 The weights for the status codes the plan names, and the time-band weights, are the build plan's values. D16 adds Service Closed to the weights, and D21 decides how the bands map onto calendar days. Sensitivity under three alternative weight sets is reported each week in `meta/methodology.json` (see Sensitivity above, D61).
+
+## Late-trip checker
+
+**Status: accepted on 2026-12-26 (ADR-022, D81).** "Was my train really late?" answers one question about one trip in the last 28 days: took longer than usual by 15 minutes or more, or not. It reads the station passes the station views are built from (M8) and infers nothing of its own. The page answers for the Central, Bakerloo, Jubilee, Northern and Victoria lines. The store loads the Tube lines whose vehicle ids follow a train between stations and whose boards have no known filing problem: those five and the Piccadilly (ADR-023). A line is shown only after its own check against TfL's incident reports, and once its first day is loaded. The four added to the Central passed that check on 2026-12-29 and were shown on 2027-01-01; the Piccadilly stays hidden until its Uxbridge branch is explained. The Metropolitan (ids only partly reliable), Circle and Hammersmith & City (trains filed under each other on the shared section, D52), Elizabeth line and London Overground lines are possible but wait for their own check against TfL's incident reports; the District (unstable ids, D27), DLR (no ids), Waterloo & City (both stations are ends of the line) and trams are left out.
+
+### The answer
+
+- **The trip.** Pick a line, then two stations on it and the time you set off, in London time. The trip must be direct: one of the line's routes lists the first station before the second. Trips that start or end at an end of the line are refused for now, because a train starting there sits on the boards before it leaves, and one finishing there carries no direction, so the boards give no usable time.
+- **Took.** From the time you asked to the earliest arrival at the second station by a train that left the first station within 90 minutes of that time and reached the second within 2 hours of leaving, wait included. A train that came back to the first station before arriving started a new trip there, so its earlier pass does not count.
+- **Usual.** The middle (median) of the same measure, from the same London clock time, on the other days of the same kind (weekdays, Saturdays or Sundays, with bank holidays counted as Sundays) among the 56 London days before today. A day counts only if a train made the trip, data was collected all the way, it was not a strike day or a Christmas or New Year day (see below), and the clock time happened exactly once that day. At least 5 such days are needed.
+- **Late by 15 minutes or more** when took minus usual, rounded down to whole minutes, is 15 or more. The page shows took in whole minutes, rounded down, and usual as took less that difference, so its figures add up to the verdict. The answer leads with a word for the question "15 minutes or more longer than usual?": yes, no, unclear (no train seen) or not known, followed by took, usual and the difference, and bars marking 15 minutes over usual. The page's colour follows the word but never replaces it.
+- **What TfL said** at the time is quoted as it was said, and marked where it was not recorded.
+- **The same answer everywhere.** The JSON API (`GET /trips`) and the MCP server at `/mcp` (ADR-024) give the same answers as the page, through the same code, with the same refusals.
+
+**Proposed, not yet shown (ADR-023).** The two items below are built but switched off until ADR-023 is accepted; until then a Yes carries D81's refund note instead.
+
+- **The cause.** Each stretch of what TfL said carries the cause its reason names, by D74's rule (the cause whose words come first; "No cause given" when none match). A status run is cut wherever TfL changed its reason, so each stretch has one reason.
+- **Refund outlook.** Only for a Yes, a line under the answer reads every reason TfL gave during the trip: **likely** when every named cause is TfL's own equipment, trains or staff (signal, points, train, track or platform-door faults, staff unavailable, track inspections, engineering works that overran, even when TfL filed them as planned, as D69 reads them); **unlikely** when every named cause is someone or something else (customer incidents, people or objects on the track, police and security alerts, weather, road and bridge incidents), when the changes were planned, when a strike was called for the day (whatever the line's refund rule) or TfL's status named one (not a lightning or bridge strike, nor one called off), or when the delay is under the line's refund threshold (15 minutes on the Tube and DLR, 30 on London Overground and the Elizabeth line); **hard to say** otherwise, including a mix, symptoms such as cancellations, a status that showed no problem, and a trip with a stretch where no status was recorded. The list of causes and how they are read is `late/mtd_late/causes.py`; it is this checker's reading, never TfL's decision.
+
+### When it cannot say
+
+The answer is **not known**, never on time, when:
+
+1. the day asked about, or the day 3 hours 30 minutes later, has not been loaded;
+2. the time falls in TfL's Christmas or New Year timetable, from 05:00 on 24 December to 05:00 on 27 December, or from 05:00 on 31 December to 05:00 on 2 January, when ordinary days are no guide;
+3. the line was not scheduled to run at that time (the scheduled hours of `line_operating_hours`, with the previous day's late running);
+4. collection had a gap, two successful polls of the line's boards more than 150 seconds apart, at any point from the time asked to the arrival (or to 3 hours 30 minutes later if no train arrived);
+5. fewer than 5 days could be compared.
+
+Otherwise, if no train made the trip, the answer is **no train seen**, which does not prove none ran (see below).
+
+### Limits
+
+- **Times are estimates.** A pass time is TfL's expected arrival at the train's last sighting on the boards, not an observed arrival, so took and usual are good to about a minute.
+- **Boards are not a train register.** A train the boards never showed cannot be seen, so "no train seen" can also mean the boards dropped a train that ran (D75).
+- **Usual is only as good as the days behind it.** A disruption on several comparison days at the same time raises usual and hides lateness; strike days are left out, other disruptions are not.
+- **Bank holidays** count as Sundays for usual, while the scheduled hours follow the weekday (as the line view does, D17).
+- **Strike days** get an answer, with a note, and are never used as comparison days (`held`, `announced` and `outcome_unknown` in the industrial action seed, D60).
+- **Clock changes.** Times are compared by the London clock. In the hour repeated in October you pick which of the two you meant; a time in the hour skipped in March is refused. A comparison day on which the clock time did not happen exactly once is left out.
+- **Not a refund decision.** TfL decides refunds, compares with its own journey times and does not refund delays it says were outside its control. TfL publishes no list of which causes those are, so the outlook reads the cause's name and says it is a reading. TfL's status describes the whole line, and a reason can be about a part of the line the trip did not use. The page links to TfL's refunds page and never says a refund is owed.
+- **Privacy.** No accounts or cookies, and questions are not stored. The service logs the route template, the status, the time taken and the verdict of each request, which header gave the client's address (a name such as `cf-connecting-ip`) and whether a limit refused it, never the stations, the time asked about or the address it came from. To rate limit (D82), it keeps a hash of each recent client's address (for IPv6, of its /64) in memory only, with a key that is random each time the service starts, and forgets it once it has been idle for a few minutes. Its host may keep request logs of its own, which the service does not control.
 
 ## Licence
 

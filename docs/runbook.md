@@ -845,6 +845,159 @@ The staging models merge those days, the windowed models replace them, and the t
 
 ---
 
+## Late-trip checker
+
+"Was my train really late?" (ADR-022, D81) has three parts, none of which the collector or the league depends on:
+
+- **The store**, a small Postgres database (Neon, free plan). It holds each covered line's name, refund threshold, stations, routes and service hours, and for each of the last 56 London days the trains seen at each station (one row per station, direction and day: the seconds after the day's start and the vehicle at each), TfL's status with the cause each run names, and the collection gaps. Which lines are covered, and why the others are not, is `late/mtd_late/lines.py` (ADR-023). Until migration `0002_every_line` it kept one row per train at a station: the Central line's 42 days came to 163 MB.
+- **The daily load**, the last step of `transform-daily.yml`. After a station build that succeeded, it reads the newest days from the prod tables through Athena (as the transform role) and writes them to the store, one transaction per day. It always rereads the newest 3 days, fills any missing day within the last 56, and drops older ones. It reads up to six days from Athena at once and writes them one at a time. If it fails, the run shows a warning and nothing else changes. Its log has one JSON line per day (`late_load_day`, with counts and timings) and one per line (`late_load_line`).
+- **The web service**, the image built from `late/Dockerfile` (Render, free plan), at `late.karshvashi.com`. It reads the store as a user that can only select, with a 2-second limit on each statement, and has no AWS access. `GET /live` answers without touching the database, for Render's health check and for the keep-awake pings, so daytime visitors never wait for the free plan to start the service. A cron-job.org job (owner's account) asks for it every 10 minutes from 05:00 to 22:59 London time, about 560 of the plan's 750 free hours a month. It is the main one because GitHub's schedules on this repository can start hours late; the `late-keepalive` workflow asks on the same plan in UTC as a backup. Overnight the service sleeps, and the first visitor waits about a minute. `GET /lines` lists the lines shown, with names and refund thresholds. `/mcp` is an MCP server over the same questions (below). `GET /health` says whether the database answers, whether the service's user can only read, and the last day loaded. The page links its style sheet as `/style.css?v=<hash of its content>`, so a browser never keeps old styles after a deploy. It also carries share-preview tags: `GET /share.png` serves the picture (`late/mtd_late/share.png`, 1200 by 630), and a Yes or No answer's description is its verdict (anything else gets the general description). The picture's address carries a hash of its content. Before posting a link, open it once to wake the service and the database (both sleep on free plans), then run it through LinkedIn's Post Inspector: LinkedIn keeps the first preview it fetches for about a week.
+
+The database addresses (one for the writing user, one for the reading user) are passwords. Keep them in the password manager, and type them only into the Neon, Render and GitHub settings pages or your own shell. Never paste them into a chat, an issue or a commit.
+
+### Setting it up (owner only)
+
+1. **Neon.** Create a project on Postgres 18 (the version CI tests against) with a database called `late`, in a European region, and a role called `late_writer` that owns it. Copy its direct connection string (no `-pooler` in the host name), with `sslmode=require`, into the password manager. Use direct addresses for both users: migrations need a direct connection, and neither user opens enough connections to need the pooler.
+2. **Tables and the reading user.** Make the reading user with SQL, never in the Neon console: Neon makes every role created in its console or API an administrator, and `grant-reader` refuses a user that can do more than read. Neon also refuses a password set with psql's `\password`, which sends it hashed. First make a password for `late_reader` in the password manager: at least 24 random letters and digits. Neon wants at least 60 bits of entropy, and without symbols the password goes into an address without escaping. Then, in your own shell, from the repository root, with `psql` 15 or later:
+
+   ```sh
+   read -rs LATE_DATABASE_URL     # paste the late_writer address, then Enter
+   read -rs LATE_READER_PASSWORD  # paste the late_reader password, then Enter
+   export LATE_DATABASE_URL LATE_READER_PASSWORD
+   uv run --locked python -m mtd_late migrate
+   psql "$LATE_DATABASE_URL" <<'SQL'
+   \getenv pw LATE_READER_PASSWORD
+   create role late_reader login password :'pw';
+   SQL
+   uv run --locked python -m mtd_late grant-reader --role late_reader
+   unset LATE_DATABASE_URL LATE_READER_PASSWORD
+   ```
+
+   Run all of it as `late_writer`, which owns the tables, so the grant also covers tables that later migrations add. The reading user's address is the writer's with `late_writer` and its password replaced by `late_reader` and its password. Keep it in the password manager too.
+3. **GitHub.** Add a **repository** secret (Settings, Secrets and variables, Actions) called `LATE_DATABASE_WRITE_URL` with the `late_writer` address. It must not be an environment secret: the transform role trusts no job that names an environment, so the job cannot use one.
+4. **Render.** Create a web service from this repository with the Docker runtime: Dockerfile path `late/Dockerfile`, build context the repository root, health check path `/live`, deploying from `main` only. Set one environment variable, `LATE_DATABASE_URL`, to the `late_reader` address. The service listens on Render's `PORT`. Under build filters, include only `late/**`, `pg/**`, `pyproject.toml`, `uv.lock` and `.dockerignore`, so a merge that leaves the image alone does not redeploy it. The health check must be `/live`, not `/health`: Render checks every few seconds and restarts the service after a minute of failures, so `/health` would keep the free database awake and restart the service whenever the database is asleep.
+5. **DNS.** Add `late.karshvashi.com` as a custom domain on the Render service, then add the CNAME record Render shows in Cloudflare DNS.
+6. **First load.** Until it runs, the page says no days are loaded yet and shows no form. Each scheduled run of `transform-daily` loads every missing day of the last 56 that the station models hold, so the first run after step 3 fills the store. To fill it sooner, run `transform-daily` by hand (Actions, transform-daily, Run workflow). The load step stops after 20 minutes; if it stops before the oldest day, the next run carries on, skipping the days already loaded.
+7. **Check.** `https://late.karshvashi.com/health` should show `"status": "ok"`, `"database": "ok"` and yesterday's date for each line loaded (`central` at least). `"unsafe"` means the service's user can do more than read: check that Render's `LATE_DATABASE_URL` holds the `late_reader` address, not the writer's, and that `late_reader` was made as in step 2. Before telling anyone about the page, rerun the check against TfL's incident reports (ADR-022; first run in [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md)) and check the refund thresholds (`REFUND_MINUTES` in `late/mtd_late/lines.py`) and the reading of each cause (`CONTROL` in `late/mtd_late/causes.py`) against TfL's current refund pages and Conditions of Carriage.
+
+### Moving to the every-line store (once, ADR-023)
+
+The image from ADR-023 reads `station_day`, which migration `0002_every_line` adds, and the old image reads `pass`, which that migration drops. Whichever goes first, the page cannot answer until the other follows, so do both close together, best after 23:00 UTC, when the service is asleep anyway.
+
+1. **Before merging,** turn off Auto-Deploy on the Render service (Settings, Build & Deploy). The old image keeps serving the old store.
+2. **Merge.** Nothing changes yet.
+3. **Run `transform-daily` by hand** (Actions, transform-daily, Run workflow). Its load step applies the migration before anything else and logs `late_migrate`. Once that line shows in the step's log, start a manual deploy on Render (Manual Deploy, Deploy latest commit). Until the new image is live, a few minutes, the page says it cannot answer.
+4. **Turn Auto-Deploy back on.**
+5. **Let the store fill.** The load reads newest days first, Central first. Six lines from 17 November is about 250 line-days; if the 20-minute step stops before the oldest, the next run carries on. Until a day is loaded, answers for it say not known.
+6. **Check** `/health` (a date for each of the six lines) and `/lines` (the five shown lines, each once its first day is in; until then only the lines already loaded appear, the load fills the Central first).
+
+The store should come to about 63 MB at 56 days for the six lines (47 MB for 42 days on a local load from the prod tables, 2026-12-29), against Neon's free 0.5 GB.
+
+If something goes wrong on the way:
+
+- **`late_migrate` never shows** because the station build failed and the load step was skipped: don't deploy. Fix the build and run `transform-daily` again, or apply the migration on its own with `uv run --locked python -m mtd_late migrate` as `late_writer` (the setup's shell steps), then deploy.
+- **The migration fails on its lock timeout** (10 seconds) because a reader held the old table: the load step logs the error and changes nothing. Run `transform-daily` again; the next try usually finds no reader in the way.
+- **The new image fails to build or start:** there is no way back to the old image, because the migration dropped `pass`. Fix forward and deploy again; until then the page says it cannot answer. Everything in the store can be loaded again from prod.
+- **Never run `migrate` from your own machine against the live store before merging.** The live image would lose `pass` at once.
+
+### Showing another line
+
+A loaded line is not on the page until it is in `SHOWN_LINES` (`late/mtd_late/lines.py`): today the Central, Bakerloo, Jubilee, Northern and Victoria. It joins the picker, `/lines`, the stations and the trips together, and only once its first day is loaded, so a line added before its first nightly load simply stays off until then. Before adding it, run the incident check of [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md) for that line, add the results to a data-quality page, and keep the line out if its ordinary times give a Yes. The six loaded lines were checked on 2026-12-29 ([data-quality/2026-12-29-late-checker-six-lines.md](data-quality/2026-12-29-late-checker-six-lines.md)); the Piccadilly is the one not shown. Then add it in a pull request that links the page. To hide a line, take it out of `SHOWN_LINES` in a pull request; its days stay loaded, and it answers again when it is put back. To look at every loaded line without showing it, set `LATE_SHOWN_LINES` (comma-separated ids) on a local or preview service only, never on the live one.
+
+### The refund outlook
+
+The cause and the refund outlook (ADR-023) are built but off: `SHOW_REFUND_OUTLOOK` in `late/mtd_late/causes.py` is false, so a Yes carries D81's refund note. Once the owner accepts ADR-023, switch it on in a pull request that sets it to true. To see the outlook before then, set `LATE_REFUND_OUTLOOK=1` on a local or preview service only.
+
+The load works out every stored cause again on each run (`causes_changed` in its `late_load_line` log line), so an edit to `disruption_cause_patterns` reaches days already loaded at the next run, with no reload.
+
+### The MCP server and the JSON API
+
+`/mcp` is a read-only MCP server in the same process as the page (ADR-024, `late/mtd_late/mcp_server.py`): three tools, `list_lines`, `find_stations` and `check_trip`, that answer exactly as `GET /lines`, `GET /lines/{line}/stations` and `GET /trips` do. It is stateless and answers each POST with JSON; any other method gets 405. It shares the routes' rate limits and database slots, so nothing under "Rate limits and abuse" changes for it.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LATE_MCP` | on | `0` or `off` removes `/mcp` (it answers 404); everything else is unchanged |
+| `LATE_MCP_ALLOWED_HOSTS` | `late.karshvashi.com,mtd-late.onrender.com,localhost:*,127.0.0.1:*` | the Host headers `/mcp` answers, comma-separated; `name:*` allows any port. Setting it replaces the whole list |
+
+**Turning it off.** Set `LATE_MCP=0` on the Render service (Environment) and choose "Save and deploy": Render restarts the image it already has with the new value, with no new build and no change to the code. `/mcp` then answers 404 and the page and API carry on. Remove the variable the same way to turn it back on.
+
+**A new host name.** If the service moves to another domain, add the name to `LATE_MCP_ALLOWED_HOSTS` (with the two defaults you still want) at the same time. Until then `/mcp` answers 421 there, and the request log shows `"route": "/mcp", "status": 421`.
+
+**Checking it after a deploy.** Wake the service first (`curl https://late.karshvashi.com/live`), then, in your own shell:
+
+```sh
+mcp() {
+  curl --silent --show-error https://late.karshvashi.com/mcp \
+    --header 'content-type: application/json' \
+    --header 'accept: application/json, text/event-stream' \
+    --header 'mcp-protocol-version: 2025-11-25' --data "$1"
+  echo
+}
+mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'
+mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_lines","arguments":{}}}'
+```
+
+The first answer names the server `was-my-train-really-late`; the second lists the three tools; the third gives the shown lines, the same as `GET /lines`. If the third is an error saying the checker cannot reach its database, the database was asleep: wait a minute and ask again. The image's CI job runs the same three requests against a fresh store.
+
+**Reading its log lines.** `/mcp` requests log like any route (`"route": "/mcp"`), with the verdict of a `check_trip` and never its arguments. A 405 is usually a client trying to open a stream, a 413 a body over 64 KB, a 421 or 403 a Host or Origin header the service does not answer. The SDK's own loggers are held at ERROR, so a line from `mcp` is worth reading.
+
+### Day to day
+
+- **A load failed.** Read the step's log. The next scheduled run fills any missing day within the last 56, so a one-off failure needs nothing. To fill the days at once, run `transform-daily` by hand.
+- **The station models were fixed.** Days already loaded are only reread for the newest 3. Run `transform-daily` by hand with `late_reload` ticked and `late_days` covering the fixed days (the default, 56, covers them all). A `late_days` outside 1 to 56 does not fail the run: it skips only the late-trip load, with a "Bad late_days" warning, and the league and station builds go ahead.
+- **`/health` says `unsafe`.** The service's user can do more than read, most likely because Render's `LATE_DATABASE_URL` holds the writer's address. The page keeps answering, in read-only transactions, but set the variable to the `late_reader` address the same day.
+- **The page says it cannot reach its database.** A free Neon database sleeps when idle and the service retries once, so a first request can be slow. If it persists, check the Neon project and the `LATE_DATABASE_URL` variable on Render.
+- **Changing a password.** Reset the role's password in Neon, then update `LATE_DATABASE_WRITE_URL` (writer) or Render's `LATE_DATABASE_URL` (reader) and redeploy the service.
+- **Bank holidays.** `late/mtd_late/data/bank_holidays.csv` lists England and Wales bank holidays from gov.uk to the end of 2029. The load logs `late_holidays_run_out` once it loads a day past the list: add the next year's dates from `https://www.gov.uk/bank-holidays.json`.
+
+### Rate limits and abuse
+
+Every path except `/live`, `/style.css`, `/share.png` and `/favicon.ico` is rate limited per client, with a global ceiling and a cap on database work behind it (D82, `late/mtd_late/limits.py`). Over a client's limit the service answers 429; over the global ceiling, or with every database slot taken, 503 ("busy"). Both carry `Retry-After`. `/live` is never limited, so Render's health check and the keep-awake pings are unaffected.
+
+Set these on the Render service (Environment) to change a limit; each takes effect at the next deploy or restart. A value that is not a number, or is below its smallest allowed value, is ignored: the service starts with the default and logs a line with `"event": "bad_setting"` and the variable's name. So check the deploy's log after a change. 0 is not "no limit": a burst of 0 or a rate of 0 is refused in the same way. `LATE_LIMITS=0` is the only way to switch the limits off.
+
+| Variable | Default | Smallest | Meaning |
+| --- | --- | --- | --- |
+| `LATE_LIMIT_CLIENT_BURST` | 30 | 1 | requests one client may make at once |
+| `LATE_LIMIT_CLIENT_PER_MINUTE` | 12 | above 0 | how fast a client's allowance comes back |
+| `LATE_LIMIT_GLOBAL_BURST` | 60 | 1 | requests from everyone at once |
+| `LATE_LIMIT_GLOBAL_PER_SECOND` | 5 | above 0 | how fast everyone's allowance comes back |
+| `LATE_LIMIT_IN_FLIGHT` | 16 | 1 | requests inside the app at once, waiting for the database or reading |
+| `LATE_DB_SLOTS` | 4 | 1 | database connections at once |
+| `LATE_DB_WAIT_SECONDS` | 3 | 0 | longest wait for a database slot |
+| `LATE_LIMIT_CLIENTS` | 10000 | 1 | clients remembered at once |
+| `LATE_CLIENT_ADDRESS_HEADERS` | `cf-connecting-ip,true-client-ip,x-forwarded-for` | | where the client's address is read from, in order |
+| `LATE_LIMITS` | on | | `0` switches off the per-client and global limits; the database cap stays |
+
+An IPv6 client is counted by its /64, so everyone behind one IPv6 home or office connection shares one allowance, as they do behind one IPv4 address.
+
+**Reading limit events.** Each request's log line (Render, Logs) has `client_source` and `limited`:
+
+- `"limited": "client"`: one client went over its own limit (429). A few now and then is a person in a hurry or an office behind one address.
+- `"limited": "everyone"`: the global ceiling (503). Many clients at once, or one spreading its requests over many addresses.
+- `"limited": "in_flight"`: too many requests were already waiting for the database (503).
+- `"status": 503` with no `limited`: the database was slow, asleep or every slot stayed taken; the page says so. While the free database wakes, the first few visitors hold every slot through the connection and its one retry (up to about 20 seconds), so a visitor arriving then sees "busy" rather than "waking up". Both clear on their own once the database answers.
+
+The log never holds the address. Search the logs for `"limited"` to count refusals.
+
+**Checking where the address comes from, after a deploy.** Open the page once, then find its line in Render's logs. `"client_source": "cf-connecting-ip"` is what is expected. `x-forwarded-for` or `true-client-ip` means Render stopped sending Cloudflare's header: the limits still work, but a client can forge its address and get a fresh allowance (the global ceiling still holds). `peer` means no header came at all, so every visitor shares one allowance: set `LATE_LIMITS=0` at once and look into it.
+
+**Under abuse.**
+
+1. Look at the logs: which routes, and whether the refusals are `client` (one address) or `everyone` (many).
+2. One address: nothing to do, the per-client limit holds it. Lower `LATE_LIMIT_CLIENT_PER_MINUTE` if it still costs too much (to 2, say; not 0).
+3. Many addresses: lower `LATE_LIMIT_GLOBAL_PER_SECOND` and `LATE_DB_SLOTS` (to 2, say). People may see "busy" for a while, but the database stays small. After the deploy, search the log for `bad_setting`: if a value was mistyped, the default is in force, not your change.
+   If the traffic is all `"route": "/mcp"`, set `LATE_MCP=0` instead (The MCP server and the JSON API, above): the page and the API stay as they are.
+4. Watch Neon's compute use (Neon console, Monitoring). If the month's allowance is at risk, suspend the Render service (Switching it off, below) until the traffic stops: the page goes down, but nothing is lost.
+5. For a sustained flood, the lasting answer is at the edge, before traffic reaches the free service: proxy `late.karshvashi.com` through your own Cloudflare zone and add a rate limiting rule there (D82, alternatives). That is a change to your Cloudflare account, so it is yours to make.
+
+### Switching it off
+
+Suspend the Render service, then delete the `LATE_DATABASE_WRITE_URL` secret: the load step then skips with a notice. Deleting the Neon project removes the data; everything in it can be loaded again from prod.
+
+---
+
 ## Ops workflows
 
 Scheduled checks that answer "is the collector healthy?" without anyone asking. Both run read-only as the `mtd-ci-observer` role, created by the bootstrap. The role trusts these two workflow files by name, so don't rename them.
