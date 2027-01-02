@@ -46,6 +46,98 @@ It is designed to run for under £5 a month, unattended, with CloudWatch alarms 
 - [docs/runbook.md](docs/runbook.md): operating it (alarms, re-runs, backfills, key rotation), and the steps only the owner can do.
 - [docs/cost.md](docs/cost.md): what it costs, from Cost Explorer.
 
+## Asking the checker from a program
+
+The late-trip checker answers programs as well as people, with the same answers as its page (ADR-024). Nobody signs in. Requests are rate limited like the page's (D82), and the free service sleeps when idle, so the first request after a quiet spell can take about a minute or say the database is waking up: ask again.
+
+**The JSON API.** Three read-only routes. The lines it answers for, then one trip. Replace `YYYY-MM-DDTHH:MM` with a time in the last 28 days, in London time, such as `2026-12-29T08:20`; an older one is refused as `too_old`:
+
+```sh
+curl https://late.karshvashi.com/lines
+curl 'https://late.karshvashi.com/trips?line=central&from=940GZZLUSTD&to=940GZZLUOXC&at=YYYY-MM-DDTHH:MM'
+```
+
+`GET /lines/{line}/stations` gives each station's id, name and whether it is an end of the line. An answer has a `verdict`: `late_15` (15 or more minutes longer than usual), `not_late_15` (not 15 or more minutes over usual, which is not the same as on time), `no_train` (unclear: no train seen making the trip within 90 minutes, so neither late nor not late) or `not_known`, with a `reason` and a plain `message`. A question it will not answer gets a 4xx with `{"detail": {"code": ..., "message": ...}}`. The checker never decides refunds; only TfL does. [docs/methodology.md](docs/methodology.md#late-trip-checker) says how each answer is worked out.
+
+**The MCP server.** MCP clients connect to `https://late.karshvashi.com/mcp` (streamable HTTP; each request gets one JSON response, and nothing is streamed). Its tools are `list_lines`, `find_stations` and `check_trip`; `check_trip` takes station names as well as ids and, when a name could be more than one station, says so and lists the candidates rather than picking one.
+
+An example, run against the test store in `tests/late/` (a made-up Central line whose ids are short, where the live ones look like `940GZZLUSTD`), with the refund outlook off as it is live. The second text block repeats `structuredContent` as JSON and is shortened here. A late trip:
+
+```json
+{"jsonrpc": "2.0", "method": "tools/call", "id": 1, "params": {"name": "check_trip", "arguments": {"line": "central", "from_station": "Stratford", "to_station": "Oxford Circus", "at": "2026-12-10T08:25"}}}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "content": [
+      {
+        "text": "Longer than usual by about 20 minutes.\nCentral line, Stratford to Oxford Circus, at 08:25 GMT on 10 December 2026.\nVerdict late_15: 15 or more minutes longer than usual.\nOnly TfL decides refunds.",
+        "type": "text"
+      },
+      {
+        "type": "text",
+        "text": "(the same JSON as structuredContent)"
+      }
+    ],
+    "structuredContent": {
+      "line": "central",
+      "line_name": "Central line",
+      "from": {
+        "id": "STD",
+        "name": "Stratford"
+      },
+      "to": {
+        "id": "OXC",
+        "name": "Oxford Circus"
+      },
+      "asked_at": "2026-12-10T08:25:00Z",
+      "asked_at_london": "2026-12-10T08:25+00:00",
+      "verdict": "late_15",
+      "reason": null,
+      "message": "Longer than usual by about 20 minutes.",
+      "took_minutes": 45.0,
+      "usual_minutes": 25.0,
+      "compared_days": 13,
+      "late_minutes": 20,
+      "arrived_at": "2026-12-10T09:10:00Z",
+      "tfl_said": [],
+      "status_not_recorded": true,
+      "strike_day": false,
+      "data_to": "2026-12-24",
+      "answered": true
+    },
+    "isError": false
+  }
+}
+```
+
+And one it cannot judge, on Christmas Eve, when TfL runs a special timetable. It is an answer, not an error, with `answered` false. The request is the same with `"at": "2026-12-24T18:00"`; the result, shortened to its first text block and the fields that say why:
+
+```json
+{
+  "content": [
+    {
+      "text": "TfL runs a special timetable over Christmas and New Year, so there is no usual time to compare with and we cannot say.\nCentral line, Stratford to Oxford Circus, at 18:00 GMT on 24 December 2026.\nVerdict not_known: the checker cannot say. Report it as not known.\nReason: special_timetable.",
+      "type": "text"
+    }
+  ],
+  "structuredContent": {
+    "verdict": "not_known",
+    "reason": "special_timetable",
+    "message": "TfL runs a special timetable over Christmas and New Year, so there is no usual time to compare with and we cannot say.",
+    "took_minutes": null,
+    "usual_minutes": null,
+    "answered": false
+  },
+  "isError": false
+}
+```
+
+**Changes.** Fields may be added to any answer; ignore those you do not know. None is removed, renamed or given a new meaning without a note here first (ADR-024), and the MCP server's `serverInfo.version` goes up with it. No such change yet.
+
 ## Running it
 
 Requirements: [uv](https://docs.astral.sh/uv/), Terraform 1.10 or later, [tflint](https://github.com/terraform-linters/tflint). `make check` needs network access: it builds the Lambda package and initialises the Terraform and tflint plugins.

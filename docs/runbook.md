@@ -851,7 +851,7 @@ The staging models merge those days, the windowed models replace them, and the t
 
 - **The store**, a small Postgres database (Neon, free plan). It holds each covered line's name, refund threshold, stations, routes and service hours, and for each of the last 56 London days the trains seen at each station (one row per station, direction and day: the seconds after the day's start and the vehicle at each), TfL's status with the cause each run names, and the collection gaps. Which lines are covered, and why the others are not, is `late/mtd_late/lines.py` (ADR-023). Until migration `0002_every_line` it kept one row per train at a station: the Central line's 42 days came to 163 MB.
 - **The daily load**, the last step of `transform-daily.yml`. After a station build that succeeded, it reads the newest days from the prod tables through Athena (as the transform role) and writes them to the store, one transaction per day. It always rereads the newest 3 days, fills any missing day within the last 56, and drops older ones. It reads up to six days from Athena at once and writes them one at a time. If it fails, the run shows a warning and nothing else changes. Its log has one JSON line per day (`late_load_day`, with counts and timings) and one per line (`late_load_line`).
-- **The web service**, the image built from `late/Dockerfile` (Render, free plan), at `late.karshvashi.com`. It reads the store as a user that can only select, with a 2-second limit on each statement, and has no AWS access. `GET /live` answers without touching the database, for Render's health check and for the keep-awake pings, so daytime visitors never wait for the free plan to start the service. A cron-job.org job (owner's account) asks for it every 10 minutes from 05:00 to 22:59 London time, about 560 of the plan's 750 free hours a month. It is the main one because GitHub's schedules on this repository can start hours late; the `late-keepalive` workflow asks on the same plan in UTC as a backup. Overnight the service sleeps, and the first visitor waits about a minute. `GET /lines` lists the lines loaded, with names and refund thresholds. `GET /health` says whether the database answers, whether the service's user can only read, and the last day loaded. The page links its style sheet as `/style.css?v=<hash of its content>`, so a browser never keeps old styles after a deploy. It also carries share-preview tags: `GET /share.png` serves the picture (`late/mtd_late/share.png`, 1200 by 630), and a Yes or No answer's description is its verdict (anything else gets the general description). The picture's address carries a hash of its content. Before posting a link, open it once to wake the service and the database (both sleep on free plans), then run it through LinkedIn's Post Inspector: LinkedIn keeps the first preview it fetches for about a week.
+- **The web service**, the image built from `late/Dockerfile` (Render, free plan), at `late.karshvashi.com`. It reads the store as a user that can only select, with a 2-second limit on each statement, and has no AWS access. `GET /live` answers without touching the database, for Render's health check and for the keep-awake pings, so daytime visitors never wait for the free plan to start the service. A cron-job.org job (owner's account) asks for it every 10 minutes from 05:00 to 22:59 London time, about 560 of the plan's 750 free hours a month. It is the main one because GitHub's schedules on this repository can start hours late; the `late-keepalive` workflow asks on the same plan in UTC as a backup. Overnight the service sleeps, and the first visitor waits about a minute. `GET /lines` lists the lines shown, with names and refund thresholds. `/mcp` is an MCP server over the same questions (below). `GET /health` says whether the database answers, whether the service's user can only read, and the last day loaded. The page links its style sheet as `/style.css?v=<hash of its content>`, so a browser never keeps old styles after a deploy. It also carries share-preview tags: `GET /share.png` serves the picture (`late/mtd_late/share.png`, 1200 by 630), and a Yes or No answer's description is its verdict (anything else gets the general description). The picture's address carries a hash of its content. Before posting a link, open it once to wake the service and the database (both sleep on free plans), then run it through LinkedIn's Post Inspector: LinkedIn keeps the first preview it fetches for about a week.
 
 The database addresses (one for the writing user, one for the reading user) are passwords. Keep them in the password manager, and type them only into the Neon, Render and GitHub settings pages or your own shell. Never paste them into a chat, an issue or a commit.
 
@@ -910,6 +910,38 @@ The cause and the refund outlook (ADR-023) are built but off: `SHOW_REFUND_OUTLO
 
 The load works out every stored cause again on each run (`causes_changed` in its `late_load_line` log line), so an edit to `disruption_cause_patterns` reaches days already loaded at the next run, with no reload.
 
+### The MCP server and the JSON API
+
+`/mcp` is a read-only MCP server in the same process as the page (ADR-024, `late/mtd_late/mcp_server.py`): three tools, `list_lines`, `find_stations` and `check_trip`, that answer exactly as `GET /lines`, `GET /lines/{line}/stations` and `GET /trips` do. It is stateless and answers each POST with JSON; any other method gets 405. It shares the routes' rate limits and database slots, so nothing under "Rate limits and abuse" changes for it.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LATE_MCP` | on | `0` or `off` removes `/mcp` (it answers 404); everything else is unchanged |
+| `LATE_MCP_ALLOWED_HOSTS` | `late.karshvashi.com,mtd-late.onrender.com,localhost:*,127.0.0.1:*` | the Host headers `/mcp` answers, comma-separated; `name:*` allows any port. Setting it replaces the whole list |
+
+**Turning it off.** Set `LATE_MCP=0` on the Render service (Environment) and choose "Save and deploy": Render restarts the image it already has with the new value, with no new build and no change to the code. `/mcp` then answers 404 and the page and API carry on. Remove the variable the same way to turn it back on.
+
+**A new host name.** If the service moves to another domain, add the name to `LATE_MCP_ALLOWED_HOSTS` (with the two defaults you still want) at the same time. Until then `/mcp` answers 421 there, and the request log shows `"route": "/mcp", "status": 421`.
+
+**Checking it after a deploy.** Wake the service first (`curl https://late.karshvashi.com/live`), then, in your own shell:
+
+```sh
+mcp() {
+  curl --silent --show-error https://late.karshvashi.com/mcp \
+    --header 'content-type: application/json' \
+    --header 'accept: application/json, text/event-stream' \
+    --header 'mcp-protocol-version: 2025-11-25' --data "$1"
+  echo
+}
+mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'
+mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_lines","arguments":{}}}'
+```
+
+The first answer names the server `was-my-train-really-late`; the second lists the three tools; the third gives the shown lines, the same as `GET /lines`. If the third is an error saying the checker cannot reach its database, the database was asleep: wait a minute and ask again. The image's CI job runs the same three requests against a fresh store.
+
+**Reading its log lines.** `/mcp` requests log like any route (`"route": "/mcp"`), with the verdict of a `check_trip` and never its arguments. A 405 is usually a client trying to open a stream, a 413 a body over 64 KB, a 421 or 403 a Host or Origin header the service does not answer. The SDK's own loggers are held at ERROR, so a line from `mcp` is worth reading.
+
 ### Day to day
 
 - **A load failed.** Read the step's log. The next scheduled run fills any missing day within the last 56, so a one-off failure needs nothing. To fill the days at once, run `transform-daily` by hand.
@@ -956,6 +988,7 @@ The log never holds the address. Search the logs for `"limited"` to count refusa
 1. Look at the logs: which routes, and whether the refusals are `client` (one address) or `everyone` (many).
 2. One address: nothing to do, the per-client limit holds it. Lower `LATE_LIMIT_CLIENT_PER_MINUTE` if it still costs too much (to 2, say; not 0).
 3. Many addresses: lower `LATE_LIMIT_GLOBAL_PER_SECOND` and `LATE_DB_SLOTS` (to 2, say). People may see "busy" for a while, but the database stays small. After the deploy, search the log for `bad_setting`: if a value was mistyped, the default is in force, not your change.
+   If the traffic is all `"route": "/mcp"`, set `LATE_MCP=0` instead (The MCP server and the JSON API, above): the page and the API stay as they are.
 4. Watch Neon's compute use (Neon console, Monitoring). If the month's allowance is at risk, suspend the Render service (Switching it off, below) until the traffic stops: the page goes down, but nothing is lost.
 5. For a sustained flood, the lasting answer is at the edge, before traffic reaches the free service: proxy `late.karshvashi.com` through your own Cloudflare zone and add a rate limiting rule there (D82, alternatives). That is a change to your Cloudflare account, so it is yours to make.
 

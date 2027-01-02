@@ -1,4 +1,4 @@
-# The late-trip checker's web service (ADR-022): the page and the API only.
+# The late-trip checker's web service (ADR-022): the page, the API and /mcp (ADR-024) only.
 # No collector code and no AWS libraries: the daily load runs in GitHub
 # Actions, and this image only reads the store.
 #
@@ -18,7 +18,7 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never
 WORKDIR /src
 COPY pyproject.toml uv.lock ./
-# The web group alone, from the lock: FastAPI, uvicorn and psycopg.
+# The web group alone, from the lock: FastAPI, uvicorn, psycopg and the MCP SDK.
 RUN uv sync --locked --only-group late --no-install-project
 
 FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2

@@ -48,6 +48,7 @@ Updated: 2027-01-01. Every PR updates this page. Decisions waiting on the owner 
 | #104 | Late-trip checker: Christmas and New Year answer not known (D81 amended) |
 | #105 | Late-trip checker: six lines loaded in a smaller store, status cut by reason, refund outlook built but off (ADR-023, proposed); live since 2027-01-01 |
 | #107 | Late-trip checker: Bakerloo, Jubilee, Northern and Victoria shown beside the Central (ADR-023); live since 2027-01-01 |
+| #108 | Late-trip checker: rate limits per client and for everyone, and a cap on database connections (D82); live since 2027-01-01 |
 | #38, #39, #59, #65 | Dependency bumps |
 
 ## Open PRs
@@ -58,7 +59,7 @@ Updated: 2027-01-01. Every PR updates this page. Decisions waiting on the owner 
 | #54 | Draft | Passenger-weighted league and critical links from TfL demand data (D78) |
 | #55 | Draft | Should I Run, journey windows from history and live boards (D76) |
 | #89 to #93 | Draft, paused | Review desk for disruption causes; paused by the owner |
-| #108 | Open | Late-trip checker: rate limits per client and for everyone, and a cap on database connections (D82) |
+| #109 | Open | Late-trip checker: a read-only MCP server at `/mcp` and the JSON API documented (ADR-024, proposed) |
 
 ## Blockers and pending
 
@@ -77,6 +78,8 @@ Updated: 2027-01-01. Every PR updates this page. Decisions waiting on the owner 
 3. After the daily-build fix merges, check that `transform-daily` is green and the prod rebuild has run.
 4. The late-trip checker was set up on 25 December (Neon, Render, both database users, the repository secret and `late.karshvashi.com`). The first load ran the same day: 38 days, 17 November to 24 December, about 147 MB. ADR-022 and D81 were accepted on 2026-12-26. The check before launch, against TfL's own incident reports, is in [data-quality/2026-12-26-late-trip-checker.md](data-quality/2026-12-26-late-trip-checker.md): every Yes came during a reported incident. The refund note was checked on 26 December: TfL refunds Tube delays of 15 minutes or more within its control, claimed within 28 days, and excludes strikes, security alerts, bad weather, customer incidents and planned works. TfL's Tube delay page now redirects to its general refunds page, which the note links. Weekend questions get answers from the run on 27 December (Saturdays) and 28 December (Sundays); check one of each before announcing the page, planned for 29 December. Links to the page now carry a share preview: a 1200 by 630 picture, and for a Yes or No answer, the verdict as the description.
 5. The every-line store (#105, ADR-023) went live on 2027-01-01: `transform-daily` applied migration `0002_every_line` at 19:42 UTC and loaded all six lines, 45 days each (17 November to 31 December), and the new image was deployed at 20:32 UTC. The page could not answer for about 50 minutes in between. #107 followed the same evening, so the page answers for the Central, Bakerloo, Jubilee, Northern and Victoria lines. Still to decide: the refund outlook part of ADR-023 (it stays off until then), and whether D74 reads "leaf fall" as weather, which bears on the Piccadilly.
+6. The rate limits (#108, D82) went live on 2027-01-01 at about 23:14 UTC: a burst from one address got 30 answers, then 429 with `Retry-After`, while `/live` and the style sheet stayed open. Still to do: open the page once and check that its line in Render's log has `"client_source": "cf-connecting-ip"` (runbook, "Rate limits and abuse"); if it says `peer`, set `LATE_LIMITS=0` until that is fixed. Then decide on D82.
+7. Decide on ADR-024 (#109): the MCP server at `/mcp` is on once #109 deploys, and `LATE_MCP=0` on Render turns it off without a new build. After the deploy, run the runbook's check ("The MCP server and the JSON API").
 
 ## Upcoming dated checks
 
